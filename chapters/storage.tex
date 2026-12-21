@@ -1,0 +1,63 @@
+\chapter{Architecture interne et mécanismes de stockage}
+\label{chap:storage}
+
+Le moteur de stockage d'Apache HBase s'appuie sur la structure \textbf{LSM-Tree} (\textit{Log-Structured Merge-Tree}), conçue pour convertir les écritures aléatoires en ajouts séquentiels à haut débit sur HDFS, tout en maintenant des index ordonnés en mémoire et sur disque pour les lectures \parencite{apache_hbase_arch,apache_hbase_reference}.
+
+\section{Chemin d'écriture (\textit{Write Path})}
+Lorsqu'un client émet une mutation (\texttt{Put}, \texttt{Delete} ou \texttt{checkAndMutate}), la requête est transmise directement au \textit{RegionServer} propriétaire de la région cible et traverse une chaîne en cinq étapes (figure~\ref{fig:write_path}) \parencite{apache_hbase_reference} :
+
+\begin{figure}[H]
+  \centering
+  \resizebox{0.84\textwidth}{!}{\input{figures/write_path}}
+  \caption{Chemin complet d'écriture (\textit{Write Path}) dans un RegionServer Apache HBase (source : élaboration originale d'après \textcite{apache_hbase_reference}).}
+  \label{fig:write_path}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{Verrouillage de ligne et horodatage MVCC :} le \textit{RegionServer} acquiert un verrou au niveau de la ligne cible et attribue un numéro d'ordre de concurrence multiversion (MVCC) garantissant l'atomicité et l'isolation de la mutation \parencite{apache_hbase_acid}.
+  \item \textbf{Journalisation dans le Write-Ahead Log (WAL) :} la mutation est d'abord ajoutée séquentiellement au journal \textbf{WAL} (partagé par l'ensemble des régions du serveur sur HDFS, et implémenté par défaut via \texttt{AsyncFSWAL} depuis HBase 2.x, avec variante parallèle \texttt{MultiWAL} possible) \parencite{apache_hbase_arch,apache_hbase_reference}. Le serveur appelle ensuite \texttt{hflush()} pour pousser les données dans les tampons mémoire des trois \textit{DataNodes} réplicas avant de poursuivre.
+  \item \textbf{Insertion dans le MemStore et tampons MSLAB :} la cellule est insérée en mémoire vive dans la structure triée (\texttt{ConcurrentSkipListMap}) du \textbf{MemStore} associé à la famille de colonnes cible. Depuis HBase 2.x, l'allocateur \textbf{MSLAB} (\textit{MemStore-Local Allocation Buffer}) est activé par défaut : il réserve des segments hors-tas de 2\,Mo (\texttt{mslab.chunksize = 2097152}) pour éviter la fragmentation mémoire et limiter les pauses du ramasse-miettes JVM \parencite{apache_hbase_reference}. L'acquittement est alors renvoyé au client.
+  \item \textbf{Compaction en mémoire (\textit{Accordion}, optionnelle) :} activable par famille via l'attribut \texttt{IN\_MEMORY\_\allowbreak COMPACTION} (\texttt{NONE}, \texttt{BASIC} ou \texttt{EAGER}), l'algorithme \textbf{Accordion} compacte les segments du MemStore en mémoire vive pour fusionner les cellules redondantes et réduire la fréquence des vidages disque \parencite{bortnikov2018accordion,apache_hbase_inmemory}.
+  \item \textbf{Vidage vers HDFS (\textit{Flush}) :} le thread d'arrière-plan \texttt{MemStoreFlusher} vide de manière asynchrone le MemStore vers un nouveau fichier \textbf{HFile} trié et immuable sur HDFS dès que l'une des trois conditions survient : la taille du MemStore de la région atteint 128\,Mo par défaut (\texttt{hbase.hregion.\allowbreak memstore.\allowbreak flush.size}), l'ensemble des MemStores du serveur dépasse la limite basse (95\,\% des 40\,\% de heap alloués via \texttt{hbase.\allowbreak regionserver.\allowbreak global.\allowbreak memstore.size}), ou une modification demeure en mémoire plus d'une heure (3\,600\,000\,ms) \parencite{apache_hbase_reference}. Si la limite globale de 40\,\% est franchie, les nouvelles écritures sont temporairement bloquées le temps de libérer de la mémoire.
+\end{enumerate}
+
+\subsection{Persistance et reprise après panne}
+La documentation ACID souligne une nuance essentielle concernant la durabilité du WAL : l'appel \texttt{hflush()} garantit que les écritures résident dans le cache du système d'exploitation de tous les réplicas HDFS, sans toutefois exécuter un \texttt{fsync()} matériel synchrone sur chaque disque physique \parencite{apache_hbase_acid}. Si cette stratégie préserve des débits d'écriture soutenus tout en protégeant contre la perte de serveurs individuels, une coupure électrique simultanée de l'ensemble du centre de données peut affecter les ultimes écritures en tampon OS. Lors d'une panne ordinaire d'un \textit{RegionServer}, le HMaster orchestre le découpage distribué des journaux WAL sur HDFS (\textit{WAL splitting}) afin que les nouveaux serveurs hébergeant les régions rejouent intégralement les mutations non vidées \parencite{apache_hbase_reference}.
+
+\section{Chemin de lecture (\textit{Read Path})}
+Les données d'une région pouvant être disséminées entre le \textit{MemStore} et plusieurs fichiers \textit{HFile} immuables, toute lecture (\texttt{Get} ou \texttt{Scan}) instancie un \texttt{RegionScanner} qui fusionne ces sources à la volée à l'aide d'un tas ordonné (\texttt{KeyValueHeap}) (figure~\ref{fig:read_path}) \parencite{apache_hbase_reference} :
+
+\begin{figure}[H]
+  \centering
+  \resizebox{0.84\textwidth}{!}{\input{figures/read_path}}
+  \caption{Chemin complet de lecture (\textit{Read Path}) combinant MemStore, BlockCache hybride, filtres de Bloom et fichiers HFile indexés (source : élaboration originale d'après \textcite{apache_hbase_reference}).}
+  \label{fig:read_path}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{Interrogation du MemStore :} le scanner lit en premier les cellules les plus récentes non encore vidées sur HDFS.
+  \item \textbf{Consultation du BlockCache hybride :} HBase s'appuie sur deux étages complémentaires de mise en cache des blocs de données \parencite{apache_hbase_reference} :
+  \begin{itemize}
+    \item \textbf{\texttt{LruBlockCache} (on-heap) :} cache LRU par défaut occupant par défaut jusqu'à 40\,\% du tas JVM (\texttt{hfile.block.cache.size = 0.4}), subdivisé en trois zones de priorité (accès unique résistant aux scans séquentiels, accès multiples, et zone \textit{in-memory} réservée notamment à \texttt{hbase:meta}).
+    \item \textbf{\texttt{BucketCache} (off-heap, fichier, \texttt{mmap} ou mémoire persistante) :} lorsqu'il est activé (\texttt{hbase.\allowbreak bucketcache.\allowbreak ioengine} et \texttt{hbase.\allowbreak bucketcache.\allowbreak size}), le mode \texttt{CombinedBlockCache} conserve les blocs d'index et de Bloom dans le \texttt{LruBlockCache} sur le tas et déporte les blocs \texttt{DATA} hors-tas, éliminant l'impact sur le GC JVM. L'allocateur \textbf{\texttt{ByteBuffAllocator}} (HBase 2.3+ / 3.0, \texttt{HBASE-21879}) permet également de lire les blocs HDFS directement vers la mémoire hors-tas, et la fonctionnalité \textbf{Time Based Priority} (\texttt{HBASE-28463}) priorise l'éviction des blocs anciens selon un seuil d'âge par famille de colonnes \parencite{apache_hbase_reference}.
+  \end{itemize}
+  \item \textbf{Élagage par filtres de Bloom et index de blocs :} en cas d'échec du cache (\textit{cache miss}), les \textbf{filtres de Bloom} (\texttt{ROW} ou \texttt{ROWCOL}) écartent immédiatement les \textit{HFiles} ne pouvant pas contenir la clé demandée, puis l'\textbf{index multi-niveaux} cible le bloc unique de 64\,Ko (taille par défaut) contenant l'intervalle recherché sur HDFS \parencite{apache_hbase_reference}.
+  \item \textbf{Fusion et filtrage :} le \texttt{KeyValueHeap} ordonne les cellules candidates par ordre décroissant d'horodatage, applique les pierres tombales, les règles TTL et les filtres serveur avant de transmettre le résultat au client.
+\end{enumerate}
+
+\section{Compactions mineures, majeures et structure physique HFile}
+L'accumulation de petits \textit{HFiles} issus des vidages successifs dégradant les performances en lecture, HBase exécute en arrière-plan deux types de compactions configurables via des politiques telles que \texttt{Exploring\allowbreak CompactionPolicy} ou \texttt{DateTiered\allowbreak CompactionPolicy} (adaptée aux séries temporelles) \parencite{apache_hbase_reference} :
+\begin{itemize}
+  \item \textbf{Compaction mineure (\textit{Minor Compaction}) :} sélectionne plusieurs petits \textit{HFiles} adjacents et les fusionne en un fichier unique plus grand afin de réduire le nombre de descripteurs ouverts. Elle ne supprime généralement pas les pierres tombales ni les cellules expirées.
+  \item \textbf{Compaction majeure (\textit{Major Compaction}) :} réécrit tous les \textit{HFiles} d'une famille de colonnes d'une région en un fichier unique consolidé. Elle purge définitivement les données supprimées, les pierres tombales, les versions excédentaires et les cellules expirées par TTL, et restaure la localité HDFS des blocs sur le nœud hébergeant le \textit{RegionServer} \parencite{apache_hbase_reference}. Très coûteuse en E/S disque et réseau, elle n'opère jamais de fusion de régions entre elles.
+\end{itemize}
+
+Sur le plan binaire, les formats \textbf{HFile v2 et v3} reposent sur un en-tête de bloc unifié de \textbf{24 octets} (8 octets pour le type de bloc, 4 octets pour la taille compressée, 4 octets pour la taille non compressée et 8 octets pour le décalage du bloc précédent du même type) et s'organisent en quatre sections séquentielles \parencite{apache_hbase_hfile,apache_hbase_reference} :
+\begin{enumerate}
+  \item \textbf{Section balayée (\textit{Scanned Block Section}) :} regroupe les blocs de données (\texttt{DATA}), les index feuilles (\texttt{LEAF\_INDEX}) et les fragments de filtres de Bloom (\texttt{BLOOM\_CHUNK}) lus lors des parcours séquentiels ;
+  \item \textbf{Section non balayée (\textit{Non-Scanned Block Section}) :} contient les index intermédiaires (\texttt{INTERMEDIATE\_\allowbreak INDEX}) et blocs \texttt{META} hérités ;
+  \item \textbf{Section chargée à l'ouverture (\textit{Load-on-Open Section}) :} lue en une seule opération à l'ouverture du fichier (\texttt{ROOT\_INDEX}, \texttt{BLOOM\_META}, \texttt{FILE\_INFO}) ;
+  \item \textbf{Remorque fixe (\textit{Fixed-Size Trailer}) :} conserve les pointeurs globaux et métadonnées de compression. En \textbf{HFile v3}, cette remorque est sérialisée en \textit{Protocol Buffers}, stocke éventuellement la clé de chiffrement AES du fichier (\texttt{encryption\_key}) et active les \textbf{balises cellulaires (\textit{Tags})} indispensables aux ACL cellulaires et aux étiquettes de visibilité \parencite{apache_hbase_hfile,apache_hbase_security}.
+\end{enumerate}
+
+Pour les objets binaires de taille intermédiaire (100\,Ko à 10\,Mo), le support dédié \textbf{MOB (\textit{Medium-sized Objects})} limite l'amplification en compaction en isolant ces valeurs hors des HFiles ordinaires \parencite{apache_hbase_reference}.

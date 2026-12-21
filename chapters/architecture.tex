@@ -1,0 +1,64 @@
+\chapter{Architecture générale et composants}
+\label{chap:architecture}
+
+Apache HBase adopte une architecture distribuée hiérarchique fondée sur la séparation nette entre la coordination de la grappe, le service des données en mémoire vive et la persistance physique répliquée sur HDFS \parencite{apache_hbase_arch}. La figure~\ref{fig:hbase_arch} illustre les interactions entre l'ensemble de ses composants.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{0.93\textwidth}{!}{\input{figures/hbase_architecture}}
+  \caption{Architecture générale d'Apache HBase illustrant l'interaction entre clients, ZooKeeper, HMaster, RegionServers et HDFS (source : élaboration originale d'après \textcite{apache_hbase_arch,apache_hbase_reference}).}
+  \label{fig:hbase_arch}
+\end{figure}
+
+\section{Composants principaux de la grappe}
+
+\subsection{HMaster}
+Le démon \textbf{HMaster} assure la gouvernance et l'administration globale du cluster sans jamais se situer sur le chemin critique des lectures et écritures courantes \parencite{apache_hbase_arch} :
+\begin{itemize}
+  \item \textbf{Opérations de schéma (DDL) :} création, modification (\texttt{alter}), activation et suppression de tables et d'espaces de noms.
+  \item \textbf{Assignation des régions :} pilotage du cycle de vie des régions via le composant \textbf{Assignment Manager v2 (AMv2)} et le moteur transactionnel interne \textbf{Procedure v2 (Pv2)}, garantissant la cohérence des transitions d'état même en cas de redémarrage \parencite{apache_hbase_arch}.
+  \item \textbf{Équilibrage de charge et normalisation :} exécution périodique du \textit{LoadBalancer} et du \textit{Region Normalizer} (fusion des régions sous-dimensionnées ou scission préventive).
+  \item \textbf{Haute disponibilité du maître :} plusieurs instances de HMaster de secours (\textit{backup masters}) restent en attente grâce à un bail ZooKeeper ; en HBase 2.x+, le HMaster ne porte plus de régions utilisateurs afin d'éviter tout interblocage lors de l'initialisation \parencite{apache_hbase_reference}.
+\end{itemize}
+
+\subsection{RegionServer et Régions}
+Les \textbf{RegionServers} (démons \texttt{HRegionServer}) constituent les nœuds de travail exécutant l'ensemble des requêtes de données (\texttt{Get}, \texttt{Put}, \texttt{Scan}, \texttt{Delete}) directement avec les clients \parencite{apache_hbase_arch}. Chaque table est découpée horizontalement par plages contiguës et triées de clés primaires en unités autonomes appelées \textbf{Régions}, identifiées par un triplet \texttt{(Table, StartKey, EndKey)}.
+
+À l'intérieur d'un \textit{RegionServer}, une région instancie un objet \textbf{Store} indépendant pour chaque famille de colonnes. Chaque \textit{Store} combine un tampon trié en mémoire vive (\textbf{MemStore}) et zéro ou plusieurs fichiers immuables sur disque (\textbf{StoreFiles / HFiles}). Le \textit{RegionServer} maintient en outre un \textbf{BlockCache} mutualisé et un ou plusieurs journaux d'écriture anticipée (\textbf{WAL}) partagés entre régions \parencite{apache_hbase_arch,apache_hbase_reference}.
+
+\subsection{Apache ZooKeeper, HDFS et la table catalogue \texttt{hbase:meta}}
+\begin{itemize}
+  \item \textbf{Apache ZooKeeper :} quorum tolérant aux pannes (3 ou 5 nœuds) garantissant l'élection du HMaster actif par verrou éphémère, la détection en temps réel des \textit{RegionServers} vivants via des nœuds éphémères (\textit{heartbeats}), la publication de l'emplacement de \texttt{hbase:meta} et, en HBase 2.x, le suivi des files de réplication \parencite{hunt2010zookeeper,apache_hbase_arch}.
+  \item \textbf{Apache Hadoop HDFS :} système de fichiers distribué qui stocke de manière répliquée (facteur 3 par défaut) les fichiers \texttt{HFile}, les journaux \texttt{WAL}, les méta-données de procédures et les instantanés \parencite{shvachko2010hdfs,apache_hdfs_design}.
+  \item \textbf{Table catalogue \texttt{hbase:meta} :} table interne conservant l'inventaire complet des régions de toutes les tables utilisateurs, leurs bornes de clés et l'adresse du \textit{RegionServer} responsable \parencite{apache_hbase_arch}. Depuis HBase 2.x, la table \texttt{-ROOT-} de l'époque 0.94 a disparu : \texttt{hbase:meta} constitue l'unique table catalogue, elle-même maintenue en mémoire (\texttt{IN\_MEMORY => 'true'}).
+\end{itemize}
+
+\section{Architecture client et découverte des données}
+Contrairement à certains schémas simplifiés qui laissent entendre que les clients envoient leurs requêtes de lecture et d'écriture à travers le HMaster, un client HBase communique \textbf{directement avec les RegionServers} \parencite{apache_hbase_arch} :
+\begin{enumerate}
+  \item À l'ouverture de la \texttt{Connection}, le client localise le serveur hébergeant \texttt{hbase:meta} : en HBase 2.x, par lecture du nœud ZooKeeper dédié (\texttt{ZKConnectionRegistry}) ; depuis HBase 2.5.0 en option et \textbf{par défaut dans HBase 3.0.0}, via le registre RPC (\texttt{RpcConnectionRegistry}, successeur de l'ancien \texttt{MasterRegistry}) permettant d'interroger directement les maîtres ou nœuds d'amorçage sans dépendre de ZooKeeper côté client \parencite{apache_hbase_reference}.
+  \item Le client consulte \texttt{hbase:meta} pour déterminer quel \textit{RegionServer} héberge la région couvrant la \textit{Row Key} cible et mémorise ce mappage dans un cache local (\texttt{RegionLocator}).
+  \item Toutes les requêtes suivantes s'adressent directement au \textit{RegionServer} concerné. En cas d'erreur \texttt{NotServingRegionException} (après scission ou rééquilibrage), le client invalide son cache local et rafraîchit la localisation auprès de \texttt{hbase:meta} \parencite{apache_hbase_arch}.
+\end{enumerate}
+
+\section{Partitionnement distribué, scission et équilibrage}
+La figure~\ref{fig:dist_storage} illustre le découplage propre à l'architecture HBase : le partitionnement logique répartit des plages exclusives de clés entre \textit{RegionServers}, tandis que HDFS réplique physiquement les blocs de fichiers \texttt{HFile} à travers plusieurs \textit{DataNodes}. En colocalisant idéalement un \textit{RegionServer} et un \textit{DataNode} sur chaque machine physique, les compactions majeures restaurent une forte \textbf{localité des données} (\textit{data locality}) tout en préservant la tolérance aux pannes matérielles \parencite{apache_hdfs_design,apache_hbase_reference}.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/distributed_storage_example}}
+  \caption{Exemple de stockage distribué sur Apache HBase : partitionnement par plages de clés entre RegionServers et réplication physique ($\times 3$) des blocs \texttt{HFile} sur HDFS (source : élaboration originale d'après \textcite{apache_hbase_arch,apache_hdfs_design}).}
+  \label{fig:dist_storage}
+\end{figure}
+
+Initialement, une nouvelle table ne compte qu'une seule région couvrant tout l'espace des clés (sauf pré-découpage explicite). Lorsque la taille cumulée des fichiers d'une famille dépasse le seuil défini par la politique \texttt{IncreasingToUpperBoundRegionSplitPolicy} (plafonnée par défaut à \texttt{hbase.hregion.max.filesize = 10 Go}), le \textit{RegionServer} initie une \textbf{scission (\textit{split})} : la région mère est close et remplacée atomiquement via AMv2 par deux régions filles partageant les fichiers parents par liens de référence jusqu'à la prochaine compaction majeure \parencite{apache_hbase_reference}.
+
+Pour éviter qu'un serveur ne concentre trop de régions ou de requêtes, le HMaster exécute périodiquement (toutes les 5 minutes par défaut) le \textbf{\texttt{StochasticLoadBalancer}} \parencite{apache_hbase_reference,flipkart_balancer}. Cet algorithme formule l'équilibrage comme une optimisation multicritère évaluant des fonctions de coût pondérées : nombre de régions par serveur, localité des blocs HDFS (\texttt{ServerLocalityCostFunction}, \texttt{RackLocalityCostFunction}), charge en lectures/écritures et taille des \textit{StoreFiles}. Il génère des plans de déplacement candidats uniquement lorsque le déséquilibre dépasse le seuil configuré, tout en respectant le cloisonnement logique offert par les groupes de serveurs (\texttt{rsgroup}) en environnement multi-locataire \parencite{flipkart_balancer,bloomberg_hbase}.
+
+\section{Haute disponibilité et tolérance aux pannes}
+L'architecture tolère les défaillances à tous les étages \parencite{apache_hbase_arch,apache_hbase_ops} :
+\begin{itemize}
+  \item \textbf{Panne d'un RegionServer :} lorsque la session ZooKeeper expire, le HMaster déclenche une procédure de reprise distribuée (\texttt{ServerCrashProcedure}), découpe les journaux WAL du serveur déchu en segments par région sur HDFS et réassigne les régions aux serveurs survivants qui rejouent les écritures non vidées.
+  \item \textbf{Panne du HMaster actif :} un HMaster de secours prend le relais via ZooKeeper et reprend les procédures inachevées à partir du journal Pv2 sans interrompre les lectures/écritures déjà routées par les clients \parencite{apache_hbase_arch}.
+  \item \textbf{Réplicas de régions en lecture (\textit{Region Replicas}) :} pour éviter toute brève indisponibilité en lecture durant la fenêtre de reprise WAL, une table peut maintenir des réplicas secondaires asynchrones assurant une disponibilité continue en mode \textit{timeline-consistent} \parencite{apache_hbase_reference}.
+\end{itemize}

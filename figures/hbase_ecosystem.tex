@@ -1,0 +1,38 @@
+\begin{tikzpicture}[
+  node distance=0.65cm and 0.85cm,
+  core/.style={rectangle, rounded corners=4pt, draw=NavyPrimary, very thick, fill=blue!7, align=center, font=\small, inner sep=8pt},
+  nat/.style={rectangle, rounded corners=3pt, draw=teal!70!black, thick, fill=teal!7, align=center, font=\scriptsize, inner sep=5pt},
+  conn/.style={rectangle, rounded corners=3pt, draw=BlueLink, thick, fill=SlateBg, align=center, font=\scriptsize, inner sep=5pt},
+  ext/.style={rectangle, rounded corners=3pt, draw=NavyPrimary!75, thick, fill=white, align=center, font=\scriptsize, inner sep=5pt},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, draw=NavyPrimary}
+]
+  \node[core, minimum width=5.2cm] (hbase) {\textbf{Cœur Apache HBase (2.5.16 / 2.6.7 / 3.0.0)}\\Stockage NoSQL distribué à cohérence forte (CP)};
+
+  % Native foundations below
+  \node[nat, below left=0.85cm and -0.6cm of hbase, minimum width=3.4cm] (hdfs)
+    {\textbf{Hadoop HDFS (Natif)}\\Persistance HFile / WAL / Snapshots};
+  \node[nat, below right=0.85cm and -0.6cm of hbase, minimum width=3.4cm] (zk)
+    {\textbf{Apache ZooKeeper (Natif)}\\Quorum, élection HMaster, cœur};
+
+  % Processing & connectors above
+  \node[nat, above left=0.85cm and 0.5cm of hbase, minimum width=3.4cm] (mr)
+    {\textbf{Hadoop MapReduce (Natif)}\\\texttt{hbase-mapreduce}, \textit{Bulk Loading},\\\texttt{TableSnapshotScanner}};
+  \node[conn, above=0.85cm of hbase, minimum width=3.5cm] (spark)
+    {\textbf{Spark \& Kafka (Connecteurs)}\\\texttt{apache/hbase-connectors} 1.0.1\\(\texttt{HBaseContext}, \texttt{kafka-proxy})};
+  \node[ext, above right=0.85cm and 0.5cm of hbase, minimum width=3.4cm] (hive)
+    {\textbf{Apache Hive (Externe)}\\\texttt{HBaseStorageHandler}\\SQL batch \& ETL};
+
+  % Side external/access layers
+  \node[ext, left=1.0cm of hbase, minimum width=3.0cm] (phoenix)
+    {\textbf{Apache Phoenix (TLP)}\\SQL / JDBC, index,\\coprocesseurs \& Omid ACID};
+  \node[conn, right=1.0cm of hbase, minimum width=3.0cm] (gw)
+    {\textbf{Passerelles \& Outils}\\REST, Thrift2,\\Operator Tools (\texttt{hbck2})};
+
+  \draw[arr] (hbase) -- (hdfs);
+  \draw[arr] (hbase) -- (zk);
+  \draw[arr] (mr) -- (hbase);
+  \draw[arr] (spark) -- (hbase);
+  \draw[arr] (hive) -- (hbase);
+  \draw[arr] (phoenix) -- (hbase);
+  \draw[arr] (gw) -- (hbase);
+\end{tikzpicture}

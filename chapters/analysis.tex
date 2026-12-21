@@ -1,0 +1,32 @@
+\chapter{Avantages, limites et analyse critique}
+\label{chap:analysis}
+
+L'analyse critique d'Apache HBase vise à dépasser les discours promotionnels pour cerner précisément les classes de problèmes où son architecture excelle et celles où d'autres systèmes s'imposent de manière rationnelle.
+
+\section{Principaux atouts architecturaux}
+Les points forts confirmés par la littérature scientifique et les retours industriels sont au nombre de quatre :
+\begin{itemize}
+  \item \textbf{Cohérence forte à l'échelle de milliards de lignes :} comme le soulignent \textcite{borthakur2011facebook} et \textcite{purtell_salesforce}, la garantie de cohérence stricte au niveau de la ligne (profil PC/EC) supprime les anomalies de lecture et la résolution applicative de conflits inhérentes aux bases à cohérence éventuelle \parencite{abadi2012pacelc,apache_hbase_acid}.
+  \item \textbf{Efficacité LSM-Tree sur données creuses et séries horodatées :} la journalisation WAL séquentielle, le stockage orienté familles sans gaspillage sur les attributs absents, le versionnement natif et l'expiration automatique par TTL en font un socle performant pour l'ingestion continue et les balayages ordonnés \parencite{apache_hbase_reference,opentsdb_hbase}.
+  \item \textbf{Résilience et partitionnement automatisés :} la scission dynamique des régions, le rééquilibrage multicritère du \texttt{StochasticLoadBalancer}, le \textit{Region Normalizer} et la reprise par découpage WAL garantissent une exploitation robuste en grappe distribuée \parencite{apache_hbase_arch,flipkart_balancer}.
+  \item \textbf{Synergie Hadoop et ouverture SQL/ACID par Apache Phoenix :} le \textit{Bulk Loading} MapReduce, les instantanés sans copie (\texttt{TableSnapshotScanner}) et l'écosystème actif d'Apache Phoenix (versions 5.3.2 et 5.2.2 en 2026) et Omid (ACID multi-lignes) unifient temps réel et analytique \parencite{apache_hbase_mapreduce,apache_phoenix}.
+\end{itemize}
+
+\section{Limites techniques et complexité opérationnelle}
+À l'inverse, l'adoption d'Apache HBase implique quatre contraintes majeures \parencite{cattell2011scalable,corbellini2017persisting} :
+\begin{itemize}
+  \item \textbf{Absence de SQL, de jointures et de transactions multi-lignes natifs :} l'unique index primaire repose sur l'ordre lexicographique de la \textit{Row Key} ; toute requête ad hoc, index secondaire ou transaction atomique multi-lignes dépend d'extensions externes telles qu'Apache Phoenix et Omid \parencite{apache_hbase_acid,apache_phoenix}.
+  \item \textbf{Complexité de l'infrastructure sous-jacente :} contrairement aux bases monolithiques ou sans maître, HBase exige la maintenance conjointe d'un cluster HDFS hautement disponible (NameNode HA, JournalNodes, DataNodes), d'un quorum ZooKeeper et d'un durcissement explicite (Kerberos, ACL, TLS RPC, tous désactivés par défaut) \parencite{apache_hbase_security}.
+  \item \textbf{Exigence de réglage fin et sensibilité aux schémas :} une clé mal conçue (\textit{hotspotting}), plus de trois familles de colonnes, un tas JVM mal dimensionné ou des tempêtes de compactions majeures dégradent sévèrement la latence de queue \parencite{apache_hbase_perf}. De plus, pour les séries temporelles IoT pures à compression colonne typée, des moteurs spécialisés comme Apache IoTDB offrent une compacité supérieure \parencite{wang2020iotdb}.
+  \item \textbf{Compromis durabilité/disponibilité :} l'appel \texttt{hflush()} dans le WAL ne garantit pas un \texttt{fsync()} matériel en cas de perte électrique simultanée du centre de données, et la défaillance d'un \textit{RegionServer} induit une brève indisponibilité en écriture le temps de la reprise WAL \parencite{apache_hbase_acid}.
+\end{itemize}
+
+\section{Grille de décision architecturale}
+Pour un concepteur ou un étudiant en \textit{Business Intelligence}, le choix d'Apache HBase se justifie clairement selon le contexte :
+\begin{enumerate}
+  \item \textbf{Adopter Apache HBase} lorsque la volumétrie dépasse plusieurs centaines de millions de lignes creuses, que l'accès aléatoire temps réel par clé ou plage requiert une \textbf{cohérence forte}, et que l'organisation exploite déjà une plateforme Hadoop/Spark ou souhaite un socle SQL/OLTP massif avec Apache Phoenix.
+  \item \textbf{Préférer PostgreSQL} pour des volumes modérés nécessitant schémas normalisés, jointures relationnelles complexes et transactions ACID multi-tables strictes \parencite{postgresql_docs}.
+  \item \textbf{Préférer Apache Cassandra} pour une architecture multi-centres de données active-active tolérant la cohérence éventuelle ou ajustable sans nœud maître \parencite{apache_cassandra_docs}.
+  \item \textbf{Préférer MongoDB} pour des objets documentaires JSON imbriqués nécessitant des index secondaires multiples et une prise en main rapide hors écosystème Hadoop \parencite{mongodb_docs}.
+  \item \textbf{Préférer des formats colonnaires analytiques (Parquet/ORC) ou un TSDB spécialisé} lorsque la charge est exclusivement analytique par lots (OLAP pur sans mises à jour ponctuelles) ou centrée sur la télémétrie embarquée à très forte densité \parencite{wang2020iotdb}.
+\end{enumerate}

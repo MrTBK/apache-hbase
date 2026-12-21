@@ -1,0 +1,53 @@
+\chapter{Intégration dans l'écosystème Big Data}
+\label{chap:ecosystem}
+
+Apache HBase s'intègre dans une chaîne complète de stockage, de calcul distribué et de requêtage analytique (figure~\ref{fig:ecosystem}). Pour éviter toute confusion sur l'état réel de la pile en 2026, il convient de distinguer strictement les \textbf{intégrations natives du cœur HBase}, les \textbf{connecteurs officiels distincts} et les \textbf{projets externes de l'écosystème SQL} (tableau~\ref{tab:ecosystem_matrix}).
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/hbase_ecosystem}}
+  \caption{Positionnement et intégrations d'Apache HBase au sein de l'écosystème Big Data : socle natif, connecteurs et moteurs SQL externes (source : élaboration originale).}
+  \label{fig:ecosystem}
+\end{figure}
+
+\section{Intégrations natives du cœur Apache HBase}
+
+\subsection{Apache Hadoop HDFS et Apache ZooKeeper}
+En mode distribué, HDFS et ZooKeeper constituent des prérequis structurels directement intégrés au moteur. HDFS assure la persistance répliquée des fichiers \texttt{HFile}, journaux \texttt{WAL}, instantanés et sauvegardes \parencite{shvachko2010hdfs,apache_hdfs_design}. ZooKeeper gère l'élection du HMaster actif, la détection des \textit{RegionServers} et la localisation initiale de \texttt{hbase:meta}, bien qu'HBase 3.0.0 réduise cette dépendance en généralisant le registre RPC client (\texttt{RpcConnectionRegistry}) et en déplaçant l'état des files de réplication vers la table \texttt{hbase:replication} \parencite{hunt2010zookeeper,apache_hbase_reference,apache_hbase_ops}.
+
+\subsection{Apache Hadoop MapReduce, Bulk Loading et lecture d'instantanés}
+HBase embarque le module natif \texttt{hbase-mapreduce}, exposant \texttt{TableInputFormat} et \texttt{TableOutputFormat} avec découpage automatique d'une tâche \textit{Map} par région et outils prépackagés (\texttt{RowCounter}, \texttt{CopyTable}) \parencite{dean2008mapreduce,apache_hbase_mapreduce}.
+
+Pour l'ingestion initiale de téraoctets de données, l'émission massive de requêtes \texttt{Put} saturerait le WAL et les MemStores. Le mécanisme natif de \textbf{Bulk Loading} résout ce goulet en deux temps : un job MapReduce (configuré via \texttt{HFileOutputFormat2}) trie et génère directement des fichiers \texttt{HFile} alignés sur les bornes de régions existantes dans HDFS, puis l'utilitaire \texttt{LoadIncrementalHFiles} les rattache atomiquement aux \textit{RegionServers} sans solliciter le chemin d'écriture classique \parencite{apache_hbase_mapreduce}. À l'inverse, pour l'analytique en lecture lourde, \textbf{\texttt{TableSnapshotScanner}} autorise les tâches MapReduce à lire des instantanés directement depuis HDFS sans consommer le CPU ni le \textit{BlockCache} des serveurs de production \parencite{apache_hbase_reference}.
+
+\section{Connecteurs officiels dédiés : Apache Spark et Kafka}
+L'intégration avec \textbf{Apache Spark} est maintenue hors du dépôt principal, au sein du dépôt officiel \textbf{\texttt{apache/hbase-connectors}}, qui regroupe le connecteur Spark (\texttt{hbase-spark}) et le proxy Kafka (\texttt{kafka-proxy}, agissant comme un pair de réplication asynchrone pour diffuser les mutations HBase vers Apache Kafka) \parencite{apache_hbase_connectors,apache_hbase_spark}.
+
+Le connecteur Spark offre les classes \texttt{HBaseContext} (et \texttt{JavaHBaseContext}) pour les RDD, Spark Streaming et le \textit{Bulk Load} depuis Spark, ainsi qu'une interface \textit{SparkSQL / DataFrames} avec mappage JSON et options d'isolation de cache telles que \texttt{spark.hbase.blockcache.enable = false} \parencite{apache_hbase_spark}. \textbf{Vigilance de compatibilité :} la dernière version officielle publiée de \texttt{hbase-connectors} reste la \textbf{1.0.1} (27 octobre 2023), compilée par défaut contre HBase 2.4.9, Hadoop 3.2.0, Spark 3.1.2 et Scala 2.12 \parencite{apache_hbase_downloads,apache_hbase_connectors}. Son cycle de maintenance étant plus lent que celui du cœur HBase (2.5.16 / 2.6.7 / 3.0.0), son déploiement sur des piles Spark ou HBase récentes requiert souvent une recompilation ciblée ou le recours à l'interface Spark fournie par Apache Phoenix \parencite{apache_phoenix}.
+
+\section{Projets externes de l'écosystème SQL}
+
+\subsection{Apache Hive}
+\textbf{Apache Hive} permet de déclarer des tables SQL externes ou gérées adossées à HBase via le gestionnaire \texttt{org.apache.hadoop.hive.hbase.HBaseStorageHandler} et la propriété DDL \texttt{hbase.columns.mapping} (mappant \texttt{:key} vers la \textit{Row Key} et les attributs Hive vers \texttt{cf:qualifier}, ou un type \texttt{MAP} vers une famille entière), incluant le support Avro \parencite{thusoo2009hive,apache_hive_hbase}. Hive reste toutefois conçu pour les traitements par lots (ETL, jointures historiques avec des tables natives HDFS) et ne convient pas aux requêtes interactives temps réel. La documentation souligne en outre qu'\texttt{INSERT OVERWRITE} n'efface pas les clés HBase non réécrites et que le \textit{Bulk Load} depuis Hive impose des tables mono-famille non creuses \parencite{apache_hive_hbase}.
+
+\subsection{Apache Phoenix et transactions multi-lignes Omid}
+\textbf{Apache Phoenix} est un projet Apache de premier niveau actif dotant HBase d'une couche \textbf{SQL standard et JDBC} dédiée aux charges mixtes OLTP et décisionnelles temps réel \parencite{apache_phoenix}. Au lieu de rapatrier des tables complètes vers un moteur externe, Phoenix compile les requêtes (\texttt{SELECT}, \texttt{JOIN}, \texttt{GROUP BY}, \texttt{UPSERT}) en balayages HBase parallèles complétés par des \textbf{coprocesseurs serveur} exécutant les agrégations et filtrages localement dans les \textit{RegionServers} \parencite{apache_phoenix,apache_hbase_reference}.
+
+Phoenix apporte des fonctionnalités absentes du cœur HBase : index secondaires automatiques (dont des index globaux à cohérence éventuelle pour ne pas pénaliser les écritures intensives), vues multi-locataires, type documentaire BSON, flux CDC et transactions \textbf{ACID multi-lignes} basées sur le moteur \textbf{Phoenix Omid} (version 1.1.3 publiée en avril 2025) \parencite{apache_phoenix}. Selon le portail de téléchargement officiel vérifié, les versions publiées le 4 juillet 2026 suivent de près l'écosystème HBase : \textbf{Phoenix 5.3.2} prend en charge HBase 2.5 et 2.6, et \textbf{Phoenix 5.2.2} prend en charge HBase 2.4, 2.5 et 2.6 \parencite{apache_phoenix}.
+
+\begin{table}[H]
+  \centering
+  \caption{Synthèse des intégrations d'Apache HBase par catégorie et statut vérifié (2026)}
+  \label{tab:ecosystem_matrix}
+  \begin{tabularx}{\textwidth}{@{}llXX@{}}
+    \toprule
+    \textbf{Technologie} & \textbf{Catégorie} & \textbf{Mécanisme principal} & \textbf{Statut et compatibilité vérifiés} \\
+    \midrule
+    HDFS / ZooKeeper & Intégration native & Persistance HFile/WAL ; coordination & Indispensables en mode distribué (Hadoop 3.2+ avec JDK 11) \\
+    MapReduce & Intégration native & \texttt{TableInputFormat}, \textit{Bulk Load}, \texttt{TableSnapshotScanner} & Maintenu dans le cœur HBase ; optimal pour chargements massifs \\
+    Apache Spark \& Kafka & Connecteur officiel & \texttt{hbase-connectors} (\texttt{HBaseContext}, \texttt{kafka-proxy}) & Version 1.0.1 (oct. 2023) ; recompilation souvent requise sur HBase 2.5+/3.0 \\
+    Apache Hive & Projet externe & \texttt{HBaseStorageHandler} (SQL batch) & Adapté à l'ETL et au batch ; latence non temps réel \\
+    Apache Phoenix & Projet externe TLP & SQL/JDBC + coprocesseurs + Omid ACID & Très actif : 5.3.2 et 5.2.2 (juil. 2026) compatibles HBase 2.5 et 2.6 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

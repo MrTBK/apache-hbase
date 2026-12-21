@@ -1,0 +1,36 @@
+\chapter{Présentation générale d'Apache HBase}
+\label{chap:overview}
+
+\section{Définition et positionnement dans l'architecture Hadoop}
+\textbf{Apache HBase} est un système de gestion de bases de données distribué, orienté colonnes larges (\textit{column-family oriented}), open source et développé en Java sous l'égide de l'Apache Software Foundation \parencite{apache_hbase_site}. Contrairement aux bases relationnelles, il est conçu pour héberger des tables massives atteignant \textbf{plusieurs milliards de lignes et des millions de colonnes} sur des grappes de machines banalisées \parencite{apache_hbase_site,apache_hbase_reference}.
+
+Dans la pile \textbf{Apache Hadoop}, HBase comble une limite fondamentale de HDFS et MapReduce. Alors que HDFS est optimisé pour les traitements par lots séquentiels en mode écriture unique et lectures multiples, HBase apporte une couche d'accès aléatoire (\textit{random access}) en lecture et en écriture en temps réel à faible latence sur ces mêmes données distribuées \parencite{borthakur2011facebook,apache_hdfs_design}. Les données persistantes sont stockées dans HDFS via des fichiers immuables triés et répliqués, tandis que les opérations de coordination de la grappe s'appuient sur Apache ZooKeeper \parencite{shvachko2010hdfs,hunt2010zookeeper}.
+
+\section{Filiation directe avec Google Bigtable}
+La conception logique et physique d'Apache HBase découle directement de l'architecture \textbf{Bigtable} décrite par Google \parencite{chang2006bigtable,chang2008bigtable}. Les deux systèmes modélisent une table comme une carte multidimensionnelle creuse, distribuée, persistante et triée par ordre lexicographique de clé primaire. Une correspondance précise relie les deux écosystèmes :
+\begin{itemize}
+  \item le stockage distribué assuré par le Google File System (GFS) dans Bigtable correspond à \textbf{Hadoop HDFS} dans HBase ;
+  \item le service de coordination et de verrous distribués Chubby est assuré par \textbf{Apache ZooKeeper} ;
+  \item les \textit{Tablets} et \textit{TabletServers} trouvent leur équivalent exact dans les \textbf{Régions} et les \textbf{RegionServers} ;
+  \item les journaux d'écriture anticipée et les fichiers triés \textit{SSTable} correspondent respectivement au \textbf{Write-Ahead Log (WAL)} et aux fichiers \textbf{HFile} \parencite{chang2006bigtable,apache_hbase_reference}.
+\end{itemize}
+
+\section{Caractéristiques principales et objectifs de conception}
+La documentation officielle résume les objectifs architecturaux d'Apache HBase autour de propriétés strictement vérifiables \parencite{apache_hbase_site,apache_hbase_reference} :
+\begin{enumerate}
+  \item \textbf{Passage à l'échelle linéaire et modulaire :} l'ajout de nouveaux serveurs (\textit{RegionServers}) accroît proportionnellement la capacité mémoire, la bande passante d'E/S et la capacité de calcul sans reconfiguration applicative majeure.
+  \item \textbf{Lectures et écritures strictement cohérentes :} contrairement aux bases à cohérence éventuelle, HBase garantit par conception qu'une écriture validée est immédiatement visible par tout lecteur ultérieur de la même ligne \parencite{apache_hbase_acid}.
+  \item \textbf{Partitionnement automatique et configurable (\textit{Auto-Sharding}) :} les tables sont scindées automatiquement en régions contiguës dès que la taille des fichiers dépasse un seuil configuré, puis rééquilibrées dynamiquement sur la grappe \parencite{apache_hbase_arch}.
+  \item \textbf{Basculement automatique (\textit{Failover}) :} en cas de panne d'un serveur de régions, le maître détecte la rupture de bail, découpe les journaux WAL et réassigne immédiatement les régions affectées vers des nœuds sains.
+  \item \textbf{Intégration native à Hadoop MapReduce et API riches :} HBase fournit des classes natives permettant aux tâches analytiques de lire et d'alimenter ses tables parallèlement par région, tout en exposant des API Java natives, une console JRuby et des passerelles REST et Thrift \parencite{apache_hbase_mapreduce,apache_hbase_reference}.
+  \item \textbf{Filtres serveur, filtres de Bloom et blocs de cache :} l'exécution de filtres directement sur les nœuds de stockage réduit le trafic réseau lors des requêtes sélectives \parencite{apache_hbase_perf}.
+\end{enumerate}
+
+\section{Domaines d'utilisation privilégiés}
+Apache HBase ne vise pas à remplacer les SGBD relationnels pour les applications transactionnelles classiques ni les requêtes SQL ad hoc riches en jointures. Il excelle dans quatre classes de charges de travail documentées \parencite{apache_hbase_reference,apache_hbase_poweredby} :
+\begin{itemize}
+  \item \textbf{Séries temporelles et télémétrie IoT :} ingestion continue de millions de points horodatés provenant de capteurs ou d'équipements réseau.
+  \item \textbf{Journaux d'audit et suivi d'événements :} écriture séquentielle rapide d'historiques conservés avec expiration automatique (TTL) et accès ponctuel par identifiant.
+  \item \textbf{Stockage de données creuses massives et messagerie temps réel :} plateformes de messagerie, profils utilisateurs ou graphes d'activité comportant des millions de colonnes optionnelles \parencite{borthakur2011facebook}.
+  \item \textbf{Couche opérationnelle sous l'analytique Hadoop :} alimentation conjointe d'applications interactives à faible latence (avec ou sans interface SQL Apache Phoenix) et de traitements décisionnels par lots via MapReduce ou Apache Spark \parencite{apache_phoenix,apache_hbase_spark}.
+\end{itemize}

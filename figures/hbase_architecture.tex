@@ -1,0 +1,58 @@
+\begin{tikzpicture}[
+  node distance=0.8cm and 0.9cm,
+  box/.style={rectangle, rounded corners=3pt, draw=NavyPrimary, thick, fill=SlateBg, align=center, font=\footnotesize, inner sep=6pt},
+  coord/.style={rectangle, rounded corners=3pt, draw=BlueLink, thick, fill=blue!5, align=center, font=\footnotesize, inner sep=6pt},
+  subbox/.style={rectangle, rounded corners=2pt, draw=BorderGray, fill=white, align=center, font=\scriptsize, inner sep=4pt},
+  hdfsbox/.style={rectangle, rounded corners=3pt, draw=teal!70!black, thick, fill=teal!6, align=center, font=\footnotesize, inner sep=6pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, draw=NavyPrimary},
+  darr/.style={-{Stealth[length=2.2mm]}, dashed, thick, draw=BlueLink}
+]
+  % Clients
+  \node[box, minimum width=4.6cm] (client)
+    {\textbf{Clients HBase}\\(API Java / Shell / REST / Thrift / Phoenix)\\\scriptsize Cache local des emplacements (\texttt{RegionLocator})};
+
+  % ZooKeeper
+  \node[coord, right=2.0cm of client, minimum width=4.4cm] (zk)
+    {\textbf{Ensemble Apache ZooKeeper}\\Quorum (3 ou 5 nœuds)\\\scriptsize Élection HMaster, cœur RS, nœud \texttt{hbase:meta}};
+
+  % HMaster
+  \node[coord, below=1.0cm of zk, minimum width=4.8cm] (master)
+    {\textbf{HMaster} (Actif + Standby)\\\scriptsize DDL, \texttt{AssignmentManager} (AMv2/Pv2), \textit{LoadBalancer},\\\texttt{RpcConnectionRegistry} (défaut 3.0) ; ne porte pas de régions};
+
+  % RegionServers
+  \node[box, below=2.3cm of client, xshift=-1.4cm, minimum width=4.2cm, minimum height=2.95cm, anchor=north] (rs1) {};
+  \node[anchor=north, font=\footnotesize\bfseries\color{NavyPrimary}, yshift=-4pt] at (rs1.north) {RegionServer 1};
+  \node[subbox, below=0.55cm of rs1.north, minimum width=3.7cm] (rs1r1) {Région \texttt{hbase:meta} + Régions R1, R2\\\texttt{MemStore} (RAM) + \texttt{Stores}};
+  \node[subbox, below=0.16cm of rs1r1, minimum width=3.7cm] (rs1cache) {\texttt{BlockCache} (LRU / \texttt{BucketCache})};
+  \node[subbox, below=0.16cm of rs1cache, minimum width=3.7cm] (rs1wal) {Journal \texttt{WAL} (\texttt{AsyncFSWAL} / \texttt{MultiWAL})};
+
+  \node[box, right=0.55cm of rs1, minimum width=4.2cm, minimum height=2.95cm] (rs2) {};
+  \node[anchor=north, font=\footnotesize\bfseries\color{NavyPrimary}, yshift=-4pt] at (rs2.north) {RegionServer 2};
+  \node[subbox, below=0.55cm of rs2.north, minimum width=3.7cm] (rs2r1) {Régions R3, R4 (Primaires)\\\texttt{MemStore} (RAM) + \texttt{Stores}};
+  \node[subbox, below=0.16cm of rs2r1, minimum width=3.7cm] (rs2cache) {\texttt{BlockCache} (LRU / \texttt{BucketCache})};
+  \node[subbox, below=0.16cm of rs2cache, minimum width=3.7cm] (rs2wal) {Journal \texttt{WAL} (\texttt{AsyncFSWAL} / \texttt{MultiWAL})};
+
+  \node[box, right=0.55cm of rs2, minimum width=4.2cm, minimum height=2.95cm] (rs3) {};
+  \node[anchor=north, font=\footnotesize\bfseries\color{NavyPrimary}, yshift=-4pt] at (rs3.north) {RegionServer $N$};
+  \node[subbox, below=0.55cm of rs3.north, minimum width=3.7cm] (rs3r1) {Régions R5 / Réplicas lecture\\\texttt{MemStore} (RAM) + \texttt{Stores}};
+  \node[subbox, below=0.16cm of rs3r1, minimum width=3.7cm] (rs3cache) {\texttt{BlockCache} (LRU / \texttt{BucketCache})};
+  \node[subbox, below=0.16cm of rs3cache, minimum width=3.7cm] (rs3wal) {Journal \texttt{WAL} (\texttt{AsyncFSWAL} / \texttt{MultiWAL})};
+
+  % HDFS Layer
+  \node[hdfsbox, below=0.95cm of rs2, minimum width=13.7cm, minimum height=1.25cm] (hdfs)
+    {\textbf{Couche de persistance : Apache Hadoop HDFS (NameNode HA + DataNodes)}\\
+    \scriptsize Réplication distribuée des blocs ($\times 3$ par défaut) : fichiers \texttt{HFile} (\texttt{/hbase/data}), journaux \texttt{WAL} (\texttt{/hbase/WALs}), instantanés};
+
+  % Arrows
+  \draw[darr] (client.east) -- node[above, font=\scriptsize] {1a. Lookup (2.x)} (zk.west);
+  \draw[darr] (client.south east) -- node[above, sloped, font=\scriptsize] {1b. Registry (2.5+/3.0) \& DDL} (master.west);
+  \draw[darr] (zk.south) -- node[right, font=\scriptsize] {Bail / Élection} (master.north);
+  \draw[arr] (client.south) -- ++(0,-0.55) -| node[pos=0.22, left, font=\scriptsize] {2. RPC direct} (rs1.north);
+  \draw[arr] (client.south) -- ++(0,-0.55) -| (rs2.north);
+  \draw[darr] (master.south) -- ++(0,-0.32) -| node[pos=0.78, right, font=\scriptsize] {Assignation / Balance} (rs3.north);
+  \draw[darr] (master.south) -- ++(0,-0.32) -| (rs2.north east);
+
+  \draw[arr] (rs1.south) -- (rs1.south |- hdfs.north);
+  \draw[arr] (rs2.south) -- node[right, font=\scriptsize] {Flush / Compaction / Lecture \texttt{HFile}} (hdfs.north);
+  \draw[arr] (rs3.south) -- (rs3.south |- hdfs.north);
+\end{tikzpicture}

@@ -1,0 +1,148 @@
+\chapter{Annexes techniques}
+\label{app:technical}
+
+\section{Annexe A : Référentiel des paramètres clés de configuration}
+\label{ann:config}
+
+Le tableau~\ref{tab:app_config} regroupe les principales propriétés XML (\texttt{hbase-site.xml}) et variables d'environnement (\texttt{hbase-env.sh}) documentées dans le guide de référence officiel d'Apache HBase \parencite{apache_hbase_reference,apache_hbase_config,apache_hbase_security}.
+
+{\footnotesize
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{6.2cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{6.8cm}@{}}
+  \caption{Paramètres majeurs de configuration d'Apache HBase (référence 2.5.x / 2.6.x / 3.0.0)}
+  \label{tab:app_config} \\
+  \toprule
+  \textbf{Paramètre} & \textbf{Défaut} & \textbf{Rôle et recommandation vérifiée} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Paramètre} & \textbf{Défaut} & \textbf{Rôle et recommandation vérifiée} \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+
+  \texttt{hbase.cluster.distributed} & \texttt{false} & Active le mode pseudo-distribué ou entièrement distribué sur HDFS (\texttt{true} en production). \\
+  \midrule
+  \texttt{hbase.rootdir} & \texttt{/tmp/hbase-...} & URI HDFS racine du cluster (ex.\ \texttt{hdfs://cluster-ha/hbase}) pour HFiles, WALs et métadonnées. \\
+  \midrule
+  \texttt{hbase.zookeeper.quorum} & \texttt{localhost} & Liste des nœuds du quorum ZooKeeper (3 ou 5 nœuds externes en production, \texttt{HBASE\_MANAGES\_ZK=false}). \\
+  \midrule
+  \texttt{hbase.hregion.max.filesize} & \texttt{10737418240} (10\,Go) & Seuil maximal des \textit{StoreFiles} déclenchant la scission automatique d'une région (cible optimale 5--10\,Go). \\
+  \midrule
+  \texttt{hbase.hregion.memstore.flush.size} & \texttt{134217728} (128\,Mo) & Taille d'un MemStore de région déclenchant un vidage asynchrone (\textit{Flush}) vers HDFS. \\
+  \midrule
+  \texttt{hbase.regionserver.global.memstore.size} & \texttt{0.4} (40\,\% heap) & Plafond mémoire global de tous les MemStores d'un RS avant blocage des écritures. \\
+  \midrule
+  \texttt{hfile.block.cache.size} & \texttt{0.4} (40\,\% heap) & Fraction du tas JVM allouée au \texttt{LruBlockCache} on-heap. \\
+  \midrule
+  \texttt{hbase.bucketcache.ioengine} & \textit{(vide)} & Moteur du cache hors-tas (\texttt{offheap}, \texttt{file:...}) formant le \texttt{CombinedBlockCache}. \\
+  \midrule
+  \texttt{hbase.regionserver.handler.count} & \texttt{30} & Nombre de threads RPC traitant les requêtes entrantes (ajuster en multiple des cœurs CPU). \\
+  \midrule
+  \texttt{hbase.security.authentication} & \texttt{simple} & Mode d'authentification (\texttt{kerberos} requis en production sécurisée). \\
+  \midrule
+  \texttt{hbase.security.authorization} & \texttt{false} & Active les contrôles d'accès ACL conjointement avec le coprocesseur \texttt{AccessController}. \\
+  \midrule
+  \texttt{hbase.server.netty.tls.enabled} & \texttt{false} & Active le chiffrement TLS sur les échanges RPC Netty (disponible depuis HBase 2.6.0). \\
+\end{longtable}
+}
+
+\section{Annexe B : Aide-mémoire des commandes HBase Shell}
+\label{ann:shell}
+
+Le tableau~\ref{tab:app_shell} synthétise les commandes usuelles d'administration, de manipulation de données et de sauvegarde disponibles sous \texttt{./bin/hbase shell} \parencite{apache_hbase_shell,apache_hbase_ops}.
+
+\begin{table}[H]
+  \centering
+  \caption{Récapitulatif des commandes essentielles d'Apache HBase Shell}
+  \label{tab:app_shell}
+  \begin{tabularx}{\textwidth}{@{}lX@{}}
+    \toprule
+    \textbf{Commande} & \textbf{Fonction et syntaxe type} \\
+    \midrule
+    \texttt{status 'detailed'} & Affiche l'état du cluster, les maîtres, RegionServers actifs et régions par serveur. \\
+    \texttt{create} / \texttt{alter} & Déclare ou modifie à chaud une table, ses familles, TTL, compression, filtres de Bloom et pré-découpages (\texttt{SPLITS}). \\
+    \texttt{list} / \texttt{describe} & Liste les tables existantes et inspecte la configuration complète des familles de colonnes. \\
+    \texttt{put} / \texttt{get} & Insère ou met à jour une cellule (\texttt{put}) et lit une ligne ou ses $N$ dernières versions (\texttt{get}). \\
+    \texttt{scan} & Balaye une plage bornée (\texttt{STARTROW}, \texttt{STOPROW}, \texttt{LIMIT}) ou applique des filtres serveur (\texttt{FILTER}, \texttt{RAW => true}). \\
+    \texttt{delete} / \texttt{deleteall} & Écrit des marqueurs logiques (\textit{tombstones}) sur une cellule, colonne ou ligne complète. \\
+    \texttt{flush} / \texttt{major\_compact} & Force le vidage du MemStore vers HDFS ou déclenche une compaction majeure manuelle. \\
+    \texttt{snapshot} / \texttt{clone\_snapshot} & Crée un instantané sans copie physique des HFiles ou restaure une nouvelle table à partir d'un instantané. \\
+    \texttt{grant} / \texttt{add\_labels} & Attribue des permissions (\texttt{R/W/X/C/A}) ou gère les étiquettes de visibilité HFile v3 (si sécurité activée). \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Annexe C : Matrice de vérification et de traçabilité des sources}
+\label{ann:sources}
+
+Toutes les sources citées dans ce rapport ont été vérifiées par consultation directe des documents originaux ou résolution de DOI (via Crossref / éditeurs officiels) en décembre 2026. Aucune source tertiaire (telle que Wikipédia ou des articles non sourcés) ni lien rompu n'a été conservé.
+
+{\footnotesize
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{5.5cm}>{\raggedright\arraybackslash}p{2.4cm}@{}}
+  \caption{Traçabilité complète des sources vérifiées utilisées dans le rapport}
+  \label{tab:source_traceability} \\
+  \toprule
+  \textbf{Clé BibLaTeX} & \textbf{Auteur / Année} & \textbf{Nature et référence vérifiée} & \textbf{Chapitres} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Clé BibLaTeX} & \textbf{Auteur / Année} & \textbf{Nature et référence vérifiée} & \textbf{Chapitres} \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+
+  \texttt{gandomi2015beyond} & Gandomi \& Haider (2015) & Article revue (\textit{IJIM}, DOI vérifié) : 5 V du Big Data & Ch. 1, 16 \\
+  \texttt{ghemawat2003gfs} & Ghemawat et al. (2003) & Article fondateur (\textit{SOSP/OSR}, DOI) : GFS & Ch. 1 \\
+  \texttt{dean2008mapreduce} & Dean \& Ghemawat (2008) & Article revue (\textit{CACM}, DOI) : MapReduce & Ch. 1, 9 \\
+  \texttt{chang2006bigtable} & Chang et al. (2006) & Article fondateur (USENIX OSDI '06, PDF) : Bigtable & Ch. 1, 2, 3, 5, 10, 16 \\
+  \texttt{chang2008bigtable} & Chang et al. (2008) & Article revue (\textit{ACM TOCS}, DOI) : Bigtable étendu & Ch. 2, 5 \\
+  \texttt{brewer2000cap} & Brewer (2000) & Actes PODC '00 (DOI) : conjecture CAP & Ch. 1 \\
+  \texttt{gilbert2002cap} & Gilbert \& Lynch (2002) & Article revue (\textit{SIGACT News}, DOI) : preuve CAP & Ch. 1, 13 \\
+  \texttt{abadi2012pacelc} & Abadi (2012) & Article revue (\textit{IEEE Computer}, DOI) : PACELC & Ch. 1, 13, 15, 16 \\
+  \texttt{shvachko2010hdfs} & Shvachko et al. (2010) & Conférence IEEE MSST (DOI) : HDFS & Ch. 1, 2, 4, 9 \\
+  \texttt{apache\_hdfs\_design} & ASF (2026) & Doc. officielle Hadoop : architecture HDFS & Ch. 1, 2, 4, 9 \\
+  \texttt{hunt2010zookeeper} & Hunt et al. (2010) & Conférence USENIX ATC '10 (HTTP 200) : ZooKeeper & Ch. 2, 3, 4, 9, 11 \\
+  \texttt{cattell2011scalable} & Cattell (2011) & Article revue (\textit{SIGMOD Record}, DOI) : SQL vs NoSQL & Ch. 1, 13, 15 \\
+  \texttt{corbellini2017persisting} & Corbellini et al. (2017) & Article revue (\textit{Information Systems}, DOI) : NoSQL & Ch. 1, 13, 15 \\
+  \texttt{cooper2010ycsb} & Cooper et al. (2010) & Conférence ACM SoCC '10 (DOI) : benchmark YCSB & Ch. 13 \\
+  \texttt{abramova2014nosql} & Abramova et al. (2014) & Article revue (\textit{IJDMS}, DOI) : benchmarks NoSQL & Ch. 13 \\
+  \texttt{borthakur2011facebook} & Borthakur et al. (2011) & Conférence ACM SIGMOD '11 (DOI) : Facebook Messages & Ch. 2, 3, 12, 15 \\
+  \texttt{bortnikov2018accordion} & Bortnikov et al. (2018) & Article revue (\textit{PVLDB}, DOI) : compaction Accordion & Ch. 3, 6, 12, 16 \\
+  \texttt{thusoo2009hive} & Thusoo et al. (2009) & Article revue (\textit{PVLDB}, DOI) : Apache Hive & Ch. 9 \\
+  \texttt{lakshman2010cassandra} & Lakshman \& Malik (2010) & Article revue (\textit{SIGOPS OSR}, DOI) : Cassandra & Ch. 13 \\
+  \texttt{wang2020iotdb} & Wang et al. (2020) & Article revue (\textit{PVLDB}, DOI) : TSDB et IoTDB & Ch. 12, 14, 15 \\
+  \texttt{george2011hbase} & George (2011) & Ouvrage de référence (\textit{O'Reilly}) : HBase & Ch. 3, 10 \\
+  \texttt{apache\_hbase\_site} & ASF (2026) & Site officiel Apache HBase (HTTP 200) & Ch. 2, 16 \\
+  \texttt{apache\_hbase\_downloads} & ASF (2026) & Téléchargements officiels (2.5.16, 2.6.7, 3.0.0) & Ch. 1, 3, 7, 9, 16 \\
+  \texttt{apache\_hbase\_tlp} & ASF (2010) & Communiqué officiel ASF TLP (4 mai 2010, HTTP 200) & Ch. 3 \\
+  \texttt{apache\_hbase\_reference} & ASF (2026) & Guide de référence officiel (single-page, HTTP 200) & Ch. 1--16, Ann. A--B \\
+  \texttt{apache\_hbase\_acid} & ASF (2026) & Spécification ACID officielle (HTTP 200) & Ch. 1, 2, 5, 6, 13, 15 \\
+  \texttt{apache\_hbase\_arch} & ASF (2026) & Documentation architecture officielle & Ch. 2--6, 13, 15 \\
+  \texttt{apache\_hbase\_datamodel} & ASF (2026) & Documentation modèle de données officielle & Ch. 5, 8, 10, 14 \\
+  \texttt{apache\_hbase\_hfile} & ASF (2026) & Spécification format HFile v2/v3 & Ch. 3, 6, 11, 16 \\
+  \texttt{apache\_hbase\_inmemory} & ASF (2026) & Documentation compaction Accordion & Ch. 3, 6 \\
+  \texttt{apache\_hbase\_config} & ASF (2026) & Prérequis système, matrices JDK/Hadoop et modes & Ch. 3, 7, Ann. A \\
+  \texttt{apache\_hbase\_shell} & ASF (2026) & Documentation officielle HBase Shell & Ch. 8, 14, Ann. B \\
+  \texttt{apache\_hbase\_mapreduce} & ASF (2026) & Documentation MapReduce et Bulk Loading & Ch. 2, 9, 15 \\
+  \texttt{apache\_hbase\_spark} & ASF (2026) & Documentation connecteur Spark officiel & Ch. 2, 9 \\
+  \texttt{apache\_hbase\_connectors} & ASF (2023) & Dépôt \texttt{apache/hbase-connectors} (v1.0.1) & Ch. 9, 14 \\
+  \texttt{apache\_hbase\_perf} & ASF (2026) & Guide officiel d'optimisation et performance & Ch. 1, 2, 10, 14, 15 \\
+  \texttt{apache\_hbase\_security} & ASF (2026) & Guide sécurité officielle (Kerberos, ACL, TLS 2.6) & Ch. 3, 11, 15, Ann. A \\
+  \texttt{apache\_hbase\_ops} & ASF (2026) & Réplication, Backup \& Restore officiels & Ch. 3, 4, 11, Ann. B \\
+  \texttt{apache\_hbase\_poweredby} & ASF (2026) & Registre officiel \textit{Powered by HBase} (Adobe, Axibase) & Ch. 2, 3, 12 \\
+  \texttt{apache\_hbase\_github} & ASF (2026) & Dépôt source officiel \texttt{apache/hbase} & Ch. 16 \\
+  \texttt{apache\_hive\_hbase} & ASF (2026) & Documentation officielle Hive--HBase (HTTP 200) & Ch. 9 \\
+  \texttt{apache\_phoenix} & ASF (2026) & Portail Apache Phoenix 5.3.2/5.2.2 et Omid 1.1.3 & Ch. 2, 9, 14, 15 \\
+  \texttt{apache\_cassandra\_docs} & ASF (2026) & Documentation architecture Cassandra & Ch. 13, 15 \\
+  \texttt{mongodb\_docs} & MongoDB (2026) & Manuel WiredTiger, Replica Sets, Transactions & Ch. 13, 15 \\
+  \texttt{postgresql\_docs} & PostgreSQL (2026) & Documentation officielle PostgreSQL MVCC & Ch. 13, 15 \\
+  \texttt{opentsdb\_hbase} & OpenTSDB (2024) & Schéma HBase officiel OpenTSDB 2.4 & Ch. 10, 12, 14, 15 \\
+  \texttt{purtell\_salesforce} & Purtell (2016) & Blog ingénierie Salesforce : HBase en production & Ch. 12, 15 \\
+  \texttt{flipkart\_balancer} & Flipkart Tech (2020) & Blog ingénierie : architecture du LoadBalancer & Ch. 4, 10, 12, 15 \\
+  \texttt{flipkart\_cdc} & Flipkart Eng. (2019) & Blog ingénierie : CDC via journaux WAL & Ch. 12 \\
+  \texttt{bloomberg\_hbase} & Bloomberg Eng. (2018) & Retour d'ingénierie : multi-location HBase & Ch. 4, 12 \\
+  \texttt{hbasecon\_archives} & ASF (2019) & Archives officielles des conférences HBaseCon & Ch. 12 \\
+\end{longtable}
+}

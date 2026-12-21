@@ -1,0 +1,38 @@
+\chapter{Introduction générale au Big Data}
+\label{chap:introduction}
+
+L'essor des applications Web à grande échelle, des objets connectés, des journaux applicatifs et des traces transactionnelles a profondément transformé la gestion et l'exploitation des données numériques. Les architectures décisionnelles (\textit{Business Intelligence}) ne peuvent plus se limiter à des extractions périodiques issues de bases opérationnelles centralisées : elles doivent désormais ingérer, stocker et interroger en continu des gisements de données massifs, hétérogènes et à forte vélocité \parencite{gandomi2015beyond}.
+
+\section{Définition, évolution et les 5 V du Big Data}
+Le terme \textbf{Big Data} désigne des ensembles de données dont le volume, la vitesse de génération et l'hétérogénéité structurelle dépassent les capacités d'acquisition, de stockage et de traitement des outils classiques \parencite{gandomi2015beyond}. Au-delà des trois V initiaux, la caractérisation académique actuelle retient \textbf{cinq dimensions} \parencite{gandomi2015beyond} :
+\begin{itemize}
+  \item \textbf{Volume :} passage du téraoctet au pétaoctet, impliquant des milliards de lignes.
+  \item \textbf{Vélocité :} cadence élevée d'ingestion (capteurs, journaux, paiements) exigeant une faible latence.
+  \item \textbf{Variété :} coexistence de données structurées, semi-structurées et non structurées évolutives.
+  \item \textbf{Véracité :} bruit et qualité hétérogène des sources brutes nécessitant des contrôles de cohérence.
+  \item \textbf{Valeur :} transformation des données brutes en indicateurs opérationnels ou prédictifs exploitables.
+\end{itemize}
+
+\section{Limites des SGBD relationnels et systèmes de stockage distribués}
+Conçus dans le prolongement du modèle relationnel pour des serveurs uniques ou fortement couplés, les systèmes de gestion de bases de données relationnelles (SGBDR) garantissent les propriétés ACID strictes (Atomicité, Cohérence, Isolation, Durabilité) sur des tables normalisées et des jointures complexes \parencite{cattell2011scalable}. Toutefois, face aux charges Big Data, ils se heurtent à trois limites structurelles :
+\begin{enumerate}
+  \item \textbf{Passage à l'échelle vertical coûteux :} l'augmentation de capacité d'un nœud unique atteint rapidement des plafonds matériels et financiers, tandis que le partitionnement horizontal manuel (\textit{sharding}) complique les jointures et les transactions distribuées \parencite{cattell2011scalable}.
+  \item \textbf{Rigidité du schéma et coûts sur tables creuses :} la déclaration préalable des colonnes pénalise les jeux de données clairsemés où la majorité des attributs restent absents (\texttt{NULL}).
+  \item \textbf{Couplage stockage-calcul centralisé :} les index B-Tree classiques subissent une chute de débit lorsque les écritures aléatoires dépassent la taille de la mémoire vive \parencite{chang2006bigtable}.
+\end{enumerate}
+
+Pour contourner ces goulets, l'industrie a généralisé le stockage distribué sur des grappes de serveurs banalisés (\textit{commodity hardware}). L'architecture pionnière du \textbf{Google File System (GFS)} \parencite{ghemawat2003gfs}, associée au modèle de calcul \textbf{MapReduce} \parencite{dean2008mapreduce}, a inspiré le \textbf{Hadoop Distributed File System (HDFS)} \parencite{shvachko2010hdfs}. HDFS réplique les blocs de données par défaut trois fois entre nœuds et optimise les lectures et écritures séquentielles à très haut débit, mais ne permet ni la modification aléatoire en place ni l'accès ponctuel à faible latence \parencite{apache_hdfs_design,borthakur2011facebook}.
+
+\section{Bases NoSQL et positionnement théorique d'Apache HBase}
+Les bases de données \textbf{NoSQL} (\textit{Not Only SQL}) se sont développées pour offrir une scalabilité horizontale native, des schémas flexibles et des modèles de cohérence adaptés aux contraintes distribuées \parencite{cattell2011scalable,corbellini2017persisting}. La taxonomie académique distingue quatre familles principales :
+\begin{itemize}
+  \item \textbf{Clé-valeur :} accès rapide par clé opaque (ex.\ Redis, Dynamo).
+  \item \textbf{Orientées documents :} stockage d'arborescences JSON/BSON indexables (ex.\ MongoDB).
+  \item \textbf{Orientées graphes :} modélisation de réseaux de relations (ex.\ Neo4j).
+  \item \textbf{Orientées colonnes larges (\textit{Wide-Column Stores}) :} tables triées et creuses organisées par familles de colonnes, dont font partie Google Bigtable, Apache Cassandra et \textbf{Apache HBase} \parencite{corbellini2017persisting}.
+\end{itemize}
+
+Sur le plan théorique, le théorème \textbf{CAP} démontre qu'en présence d'une partition réseau ($P$), un système distribué doit choisir entre la cohérence stricte ($C$) et la disponibilité totale ($A$) \parencite{brewer2000cap,gilbert2002cap}. Le modèle \textbf{PACELC} complète cette analyse en précisant les arbitrages même en fonctionnement normal ($E$ : entre latence $L$ et cohérence $C$) \parencite{abadi2012pacelc}. Alors qu'Apache Cassandra privilégie la disponibilité (profil \textbf{PA/EL}), Apache HBase se positionne explicitement dans la catégorie \textbf{PC/EC} : une seule instance serveur détient à tout instant la responsabilité exclusive d'une plage de données, garantissant une \textbf{cohérence forte au niveau de la ligne} et des balayages séquentiels ordonnés directement au-dessus de HDFS \parencite{apache_hbase_acid,apache_hbase_perf}.
+
+\section{Objectifs et méthodologie de la recherche}
+Ce rapport analyse Apache HBase sous l'angle architectural, opérationnel et décisionnel pour la \textit{Business Intelligence}. L'étude vérifie directement les sources primaires (décembre 2026) : l'article fondateur sur Bigtable \parencite{chang2006bigtable}, le guide officiel d'HBase (\textbf{2.5.16}, \textbf{2.6.7}, \textbf{3.0.0}) \parencite{apache_hbase_downloads,apache_hbase_reference}, la spécification ACID \parencite{apache_hbase_acid}, ainsi que des publications scientifiques et retours industriels tracés en annexe~\ref{ann:sources}.

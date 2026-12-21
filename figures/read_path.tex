@@ -1,0 +1,27 @@
+\begin{tikzpicture}[
+  node distance=0.65cm and 0.85cm,
+  stepbox/.style={rectangle, rounded corners=3pt, draw=NavyPrimary, thick, fill=SlateBg, align=center, font=\scriptsize, inner sep=5pt, minimum width=2.7cm},
+  membox/.style={rectangle, rounded corners=3pt, draw=BlueLink, thick, fill=blue!5, align=center, font=\scriptsize, inner sep=5pt, minimum width=3.3cm},
+  diskbox/.style={rectangle, rounded corners=3pt, draw=teal!70!black, thick, fill=teal!6, align=center, font=\scriptsize, inner sep=5pt, minimum width=3.3cm},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, draw=NavyPrimary},
+  darr/.style={-{Stealth[length=2.1mm]}, dashed, thick, draw=BlueLink}
+]
+  \node[stepbox] (client) {\textbf{1. Client HBase}\\\texttt{Get} / \texttt{Scan}};
+  \node[stepbox, right=0.75cm of client] (scanner) {\textbf{2. RegionScanner}\\\texttt{KeyValueHeap} (tri)\\MVCC \& filtres serveur};
+
+  \node[membox, above right=0.85cm and 1.0cm of scanner] (mem)
+    {\textbf{3a. MemStore (RAM)}\\Mutations récentes non vidées};
+  \node[membox, right=1.0cm of scanner] (bc)
+    {\textbf{3b. BlockCache}\\(\texttt{LruBlockCache} on-heap +\\\texttt{BucketCache} off-heap / TBP)};
+  \node[diskbox, below right=0.85cm and 1.0cm of scanner] (bf)
+    {\textbf{3c. Élagage HFiles}\\Filtres de Bloom (\texttt{ROW}/\texttt{ROWCOL})\\+ Index multi-niveaux (ROOT/LEAF)};
+  \node[diskbox, right=0.95cm of bf] (hf)
+    {\textbf{4. Lecture HFiles (HDFS)}\\Bloc de 64\,Ko via \texttt{ByteBuffAllocator}\\(défaut de cache / \textit{cache miss})};
+
+  \draw[arr] (client) -- (scanner);
+  \draw[arr] (scanner.north east) -- (mem.west);
+  \draw[arr] (scanner.east) -- (bc.west);
+  \draw[arr] (scanner.south east) -- (bf.west);
+  \draw[arr] (bf) -- node[below, font=\scriptsize] {Positif} (hf);
+  \draw[darr] (hf.north) -- node[right, font=\scriptsize] {Placement en cache} (bc.east |- hf.north) -- (bc.south);
+\end{tikzpicture}

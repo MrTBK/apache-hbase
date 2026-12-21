@@ -1,0 +1,119 @@
+\chapter{HBase Shell et opérations CRUD}
+\label{chap:operations}
+
+L'\textbf{Apache HBase Shell} est un interpréteur interactif fondé sur JRuby permettant de créer et modifier des schémas (DDL), de manipuler les données (DML) et d'automatiser des tâches par script en mode non interactif (\texttt{hbase shell -n}) \parencite{apache_hbase_shell}. Conformément à la syntaxe Ruby du Shell dans HBase 2.5.16 (ainsi qu'en 2.6.x et 3.0.0), les noms de tables, de clés et de colonnes s'écrivent entre guillemets simples ou doubles, tandis que les options s'expriment sous forme de tables de hachage (\texttt{\{CLE => VALEUR\}}).
+
+\section{Création, listage, description et modification de schéma}
+L'exemple ci-dessous illustre la création d'une table décisionnelle \texttt{clients\_bi} dotée de deux familles de colonnes aux paramètres distincts : \texttt{profil} conserve trois versions compressées avec le codec standard \texttt{GZ} et activant un filtre de Bloom par ligne, tandis que \texttt{events} applique une rétention automatique de 30 jours (\texttt{TTL => 2592000} secondes) et active la compaction en mémoire \textit{Accordion} en mode \texttt{BASIC} \parencite{apache_hbase_shell,apache_hbase_reference}.
+
+\begin{lstlisting}[language=HBaseShell, caption={Création, listage, description et modification de table dans HBase Shell}]
+hbase(main):001:0> create 'clients_bi',
+  {NAME => 'profil', VERSIONS => 3, BLOOMFILTER => 'ROW', COMPRESSION => 'GZ'},
+  {NAME => 'events', VERSIONS => 1, TTL => 2592000, IN_MEMORY_COMPACTION => 'BASIC'}
+Created table clients_bi
+Took 0.6420 seconds
+=> Hbase::Table - clients_bi
+
+hbase(main):002:0> list 'clients_bi'
+TABLE
+clients_bi
+1 row(s)
+
+hbase(main):003:0> describe 'clients_bi'
+Table clients_bi is ENABLED
+clients_bi
+COLUMN FAMILIES DESCRIPTION
+{NAME => 'events', VERSIONS => '1', EVICT_BLOCKS_ON_CLOSE => 'false',
+ KEEP_DELETED_CELLS => 'FALSE', DATA_BLOCK_ENCODING => 'NONE',
+ TTL => '2592000 SECONDS (30 DAYS)', MIN_VERSIONS => '0',
+ BLOOMFILTER => 'ROW', IN_MEMORY => 'false',
+ IN_MEMORY_COMPACTION => 'BASIC', COMPRESSION => 'NONE'}
+{NAME => 'profil', VERSIONS => '3', EVICT_BLOCKS_ON_CLOSE => 'false',
+ KEEP_DELETED_CELLS => 'FALSE', DATA_BLOCK_ENCODING => 'NONE',
+ TTL => 'FOREVER', MIN_VERSIONS => '0', BLOOMFILTER => 'ROW',
+ IN_MEMORY => 'false', COMPRESSION => 'GZ'}
+
+# Modification dynamique a chaud d'une famille existante :
+hbase(main):004:0> alter 'clients_bi', {NAME => 'profil', MIN_VERSIONS => 1, IN_MEMORY => 'true'}
+Updating all regions with the new schema...
+All regions updated.
+\end{lstlisting}
+
+\section{Insertion, mise à jour versionnée et lecture ponctuelle (\texttt{put}, \texttt{get})}
+La commande \texttt{put} réalise simultanément l'insertion et la mise à jour : écrire sur une cellule déjà présente ajoute une version horodatée sans écraser immédiatement les précédentes si \texttt{VERSIONS > 1} \parencite{apache_hbase_shell}. Lors d'un \texttt{get} simple, HBase restitue par défaut uniquement la version la plus récente de chaque colonne ; la clause \texttt{VERSIONS => N} demande explicitement l'historique récent.
+
+\begin{lstlisting}[language=HBaseShell, caption={Insertions, mise à jour multi-versions et lectures avec \texttt{put} et \texttt{get}}]
+hbase(main):005:0> put 'clients_bi', 'TN_00102', 'profil:nom', 'Ben Ali'
+hbase(main):006:0> put 'clients_bi', 'TN_00102', 'profil:segment', 'Standard'
+hbase(main):007:0> put 'clients_bi', 'TN_00102', 'events:achat_01', '145.50'
+hbase(main):008:0> put 'clients_bi', 'TN_00105', 'profil:nom', 'Trabelsi'
+hbase(main):009:0> put 'clients_bi', 'TN_00105', 'profil:segment', 'Premium'
+
+# Mise a jour du segment : ajout d'une nouvelle version horodatee
+hbase(main):010:0> put 'clients_bi', 'TN_00102', 'profil:segment', 'Premium'
+
+hbase(main):011:0> get 'clients_bi', 'TN_00102'
+COLUMN               CELL
+ events:achat_01     timestamp=1765735210112, value=145.50
+ profil:nom          timestamp=1765735201004, value=Ben Ali
+ profil:segment      timestamp=1765735245980, value=Premium
+1 row(s)
+
+hbase(main):012:0> get 'clients_bi', 'TN_00102', {COLUMN => 'profil:segment', VERSIONS => 3}
+COLUMN               CELL
+ profil:segment      timestamp=1765735245980, value=Premium
+ profil:segment      timestamp=1765735205218, value=Standard
+1 row(s)
+\end{lstlisting}
+
+La sortie illustre deux propriétés fondamentales du modèle physique : l'ordre lexicographique strict des colonnes (\texttt{events:achat\_01} apparaît avant \texttt{profil:nom}) et le classement décroissant des versions par horodatage \parencite{apache_hbase_datamodel}.
+
+\section{Balayage par plages (\texttt{scan}) et filtres serveur}
+La commande \texttt{scan} parcourt séquentiellement les lignes dans l'ordre des clés. En production sur des tables volumineuses, un balayage complet non borné depuis le Shell doit être proscrit au profit de scans bornés (\texttt{STARTROW}, \texttt{STOPROW}, \texttt{LIMIT}) et de \textbf{filtres exécutés côté RegionServer}, qui réduisent le volume transféré sur le réseau \parencite{apache_hbase_shell,apache_hbase_reference} :
+
+\begin{lstlisting}[language=HBaseShell, caption={Exemples de balayages bornés et de filtres serveur dans HBase Shell}]
+# Scan borne sur une plage de Row Keys et une famille specifique
+hbase(main):013:0> scan 'clients_bi', {COLUMNS => ['profil'], STARTROW => 'TN_00100', STOPROW => 'TN_00109', LIMIT => 10}
+ROW         COLUMN+CELL
+ TN_00102   column=profil:nom, timestamp=1765735201004, value=Ben Ali
+ TN_00102   column=profil:segment, timestamp=1765735245980, value=Premium
+ TN_00105   column=profil:nom, timestamp=1765735220401, value=Trabelsi
+ TN_00105   column=profil:segment, timestamp=1765735228199, value=Premium
+2 row(s)
+
+# Filtre rapide sur prefixe de cle (exploite l'index HFile)
+hbase(main):014:0> scan 'clients_bi', {FILTER => "PrefixFilter('TN_001')"}
+
+# Filtre sur valeur d'une colonne specifique
+hbase(main):015:0> scan 'clients_bi', {
+  FILTER => "SingleColumnValueFilter('profil', 'segment', =, 'binary:Premium')"
+}
+
+# Comptage optimise de cles seules (sans transferer les valeurs)
+hbase(main):016:0> scan 'clients_bi', {FILTER => "KeyOnlyFilter() AND FirstKeyOnlyFilter()"}
+\end{lstlisting}
+
+Du point de vue de la performance, \texttt{STARTROW}/\texttt{STOPROW} et \texttt{PrefixFilter} exploitent directement l'index trié des \textit{Row Keys} pour ignorer les régions et blocs hors plage, tandis que \texttt{SingleColumnValueFilter} oblige le \textit{RegionServer} à lire les cellules candidates sur disque avant d'écarter celles qui ne satisfont pas le prédicat \parencite{apache_hbase_reference}. L'association \texttt{KeyOnlyFilter() AND FirstKeyOnlyFilter()} évite de charger les charges utiles volumineuses lorsque l'application ne souhaite dénombrer que les lignes.
+
+\section{Suppressions, inspection des tombstones et cycle de vie}
+HBase distingue \texttt{delete} (cible une version horodatée), \texttt{deleteall} (supprime toutes les versions d'une colonne ou une ligne complète), \texttt{truncate} (vide une table tout en recréant ou conservant son découpage via \texttt{truncate\_preserve}) et \texttt{drop} (suppression définitive après désactivation préalable obligatoire par \texttt{disable}) \parencite{apache_hbase_shell} :
+
+\begin{lstlisting}[language=HBaseShell, caption={Suppressions, inspection brute (\texttt{RAW => true}) et suppression de table}]
+# Suppression de toutes les versions d'une colonne
+hbase(main):017:0> deleteall 'clients_bi', 'TN_00102', 'events:achat_01'
+
+# Suppression complete d'une ligne (cree un tombstone par famille)
+hbase(main):018:0> deleteall 'clients_bi', 'TN_00105'
+
+# Affichage brut des marqueurs tombstones encore presents avant compaction majeure
+hbase(main):019:0> scan 'clients_bi', {RAW => true, VERSIONS => 5}
+
+# Compaction majeure forcant la purge physique des tombstones
+hbase(main):020:0> major_compact 'clients_bi'
+
+# Desactivation obligatoire puis suppression de la table
+hbase(main):021:0> disable 'clients_bi'
+hbase(main):022:0> drop 'clients_bi'
+\end{lstlisting}
+
+L'option \texttt{RAW => true} constitue un outil précieux d'administration pour inspecter les cellules marquées \texttt{type=DeleteColumn} ou \texttt{type=DeleteFamily} avant qu'une compaction majeure (\texttt{major\_compact}) ne les élimine définitivement des \textit{HFiles} \parencite{apache_hbase_shell,apache_hbase_reference}.

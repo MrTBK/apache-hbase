@@ -1,0 +1,28 @@
+\begin{tikzpicture}[
+  node distance=0.65cm and 0.85cm,
+  stepbox/.style={rectangle, rounded corners=3pt, draw=NavyPrimary, thick, fill=SlateBg, align=center, font=\scriptsize, inner sep=5pt, minimum width=2.8cm, minimum height=1.0cm},
+  membox/.style={rectangle, rounded corners=3pt, draw=BlueLink, thick, fill=blue!5, align=center, font=\scriptsize, inner sep=5pt, minimum width=3.1cm, minimum height=1.0cm},
+  diskbox/.style={rectangle, rounded corners=3pt, draw=teal!70!black, thick, fill=teal!6, align=center, font=\scriptsize, inner sep=5pt, minimum width=3.1cm, minimum height=1.0cm},
+  arr/.style={-{Stealth[length=2.1mm]}, thick, draw=NavyPrimary},
+  darr/.style={-{Stealth[length=2.1mm]}, dashed, thick, draw=BlueLink}
+]
+  \node[stepbox] (client) {\textbf{1. Client HBase}\\\texttt{Put} / \texttt{Delete}};
+  \node[stepbox, right=0.8cm of client] (rs) {\textbf{2. RegionServer}\\Validation \& verrou ligne};
+
+  \node[diskbox, above right=0.55cm and 1.0cm of rs] (wal)
+    {\textbf{3a. WAL (\texttt{AsyncFSWAL})}\\Ajout séquentiel + \texttt{hflush()}\\Persisté sur HDFS};
+  \node[membox, below right=0.55cm and 1.0cm of rs] (mem)
+    {\textbf{3b. MemStore (RAM)}\\Tri en mémoire + \texttt{MSLAB} (2\,Mo)\\Option : \textit{Accordion}};
+
+  \node[diskbox, right=1.15cm of mem] (hfile)
+    {\textbf{4. Vidage (\textit{Flush}) $\rightarrow$ HFile}\\Fichier immuable sur HDFS\\Seuil 128\,Mo / 40\,\% Heap / 1\,h};
+  \node[diskbox, above=0.75cm of hfile] (comp)
+    {\textbf{5. Compactions (Arrière-plan)}\\Mineure : fusion petits fichiers\\Majeure : 1 HFile + purge tombstones};
+
+  \draw[arr] (client) -- (rs);
+  \draw[arr] (rs.north east) -- (wal.west);
+  \draw[arr] (rs.south east) -- (mem.west);
+  \draw[darr] (mem.south) -- ++(0,-0.45) -| node[pos=0.25, below, font=\scriptsize] {6. Acquittement (ACK) immédiat au client} (client.south);
+  \draw[arr] (mem) -- node[above, font=\scriptsize] {Asynchrone} (hfile);
+  \draw[arr] (hfile) -- (comp);
+\end{tikzpicture}

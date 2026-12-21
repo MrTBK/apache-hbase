@@ -1,0 +1,113 @@
+\chapter{Installation et configuration}
+\label{chap:installation}
+
+\section{Version documentée et prérequis système}
+Les procédures de déploiement et exemples XML présentés dans ce chapitre s'appuient sur la branche stable officielle d'Apache HBase en octobre 2026 : \textbf{Apache HBase 2.5.16}, tout en précisant les particularités de \textbf{2.6.7} et de la version majeure \textbf{3.0.0} \parencite{apache_hbase_downloads,apache_hbase_config}.
+
+Sur le plan système (Linux), tout cluster HBase en production impose les prérequis suivants \parencite{apache_hbase_config,apache_hbase_reference} :
+\begin{itemize}
+  \item \textbf{Limite de descripteurs de fichiers (\texttt{ulimit}) :} HBase conservant simultanément de nombreux fichiers \texttt{HFile} et connexions réseau ouverts, le nombre maximal de descripteurs par utilisateur (\texttt{nofile}) doit être porté au moins à \textbf{10\,240} (recommandé à 32\,768 ou plus) et le plafond de processus (\texttt{nproc}) relevé à \textbf{32\,000} dans \texttt{/etc/security/limits.conf} \parencite{apache_hbase_config}.
+  \item \textbf{Synchronisation horaire (NTP) :} les horloges de tous les nœuds doivent être rigoureusement synchronisées par NTP ; une dérive excessive provoque des incohérences d'horodatage de cellules et l'expiration prématurée de baux ZooKeeper \parencite{apache_hbase_config}.
+  \item \textbf{SSH sans mot de passe et DNS cohérent :} le nœud maître doit joindre chaque serveur de régions par clé SSH pour lancer et arrêter les démons, et la résolution DNS directe et inverse doit retourner des noms d'hôtes cohérents.
+  \item \textbf{Ressources matérielles de production :} un \textit{RegionServer} bénéficie typiquement de 32\,Go de RAM ou davantage (conciliant tas JVM, \textit{BucketCache} hors-tas et tampons HDFS) et de processeurs multi-cœurs, le nombre de gestionnaires RPC (\texttt{hbase.regionserver.handler.count}, 30 par défaut) étant dimensionné selon la concurrence attendue \parencite{apache_hbase_reference}.
+\end{itemize}
+
+\section{Matrices de compatibilité Java et Hadoop}
+Le choix de la version du JDK et de la couche Hadoop conditionne directement la stabilité de la grappe (tableau~\ref{tab:compat_matrix}) \parencite{apache_hbase_config,apache_hbase_downloads,apache_hbase_reference}.
+
+\begin{table}[H]
+  \centering
+  \small
+  \caption{Compatibilité Java et Hadoop selon la branche Apache HBase \parencite{apache_hbase_config,apache_hbase_downloads,apache_hbase_reference}}
+  \label{tab:compat_matrix}
+  \begin{tabularx}{\textwidth}{@{}ll>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Branche HBase} & \textbf{JDK supportés} & \textbf{Versions Hadoop compatibles} & \textbf{Archives et remarques} \\
+    \midrule
+    \textbf{2.5.x (2.5.16)} & JDK 8, 11 recommandés & Hadoop 2.10.2+, 3.2.3+, 3.3.2+, 3.4.0+ (dès 2.5.11) & Branche stable de référence ; \texttt{JDK 11} exige \textbf{Hadoop $\ge 3.2.0$} \\
+    \textbf{2.6.x (2.6.7)} & JDK 8, 11, \textbf{17} recommandés & Hadoop 2.10.2+, 3.3.5+, 3.4.0+ (dès 2.6.2) & Support TLS RPC natif depuis 2.6.0 ; JDK 21 visé à partir de 2.6.8 \\
+    \textbf{3.0.x (3.0.0)} & \textbf{JDK 17} et plus & Hadoop 3.3.x / 3.4.x & JDK 8/11 abandonnés ; option allégée \texttt{byo-hadoop-3.0.0-bin} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+L'introduction des paquets \textbf{\textit{Bring Your Own Hadoop} (\texttt{byo-hadoop})} en HBase 3.0.0 réduit d'environ 100\,Mo la taille de l'archive en réutilisant les bibliothèques Hadoop déjà installées localement via \texttt{HADOOP\_HOME} \parencite{apache_hbase_reference}.
+
+\section{Procédure d'installation et modes de déploiement}
+L'archive officielle doit être téléchargée depuis \texttt{https://hbase.apache.org/downloads.html} et vérifiée par empreinte SHA-512 avant extraction \parencite{apache_hbase_downloads} :
+\begin{lstlisting}[language=bash, caption={Vérification SHA-512, extraction et configuration de \texttt{conf/hbase-env.sh}}]
+sha512sum -c hbase-2.5.16-hadoop3-bin.tar.gz.sha512
+tar -xzf hbase-2.5.16-hadoop3-bin.tar.gz
+cd hbase-2.5.16-hadoop3
+
+# Dans conf/hbase-env.sh :
+export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
+export HBASE_HEAPSIZE=4G
+# En production avec quorum ZooKeeper externe :
+# export HBASE_MANAGES_ZK=false
+\end{lstlisting}
+
+Trois modes de fonctionnement sont documentés dans le guide officiel \parencite{apache_hbase_config} :
+
+\subsection{Mode autonome (\textit{Standalone})}
+Mode par défaut (\texttt{hbase.cluster.distributed = false}) destiné uniquement au développement local. Tous les composants (HMaster, RegionServer, ZooKeeper) s'exécutent dans une \textbf{unique JVM} et écrivent sur le système de fichiers local. Comme les répertoires par défaut résident sous \texttt{/tmp} (effacé au redémarrage), il convient de fixer explicitement les chemins de données dans \texttt{conf/hbase-site.xml} :
+\begin{lstlisting}[language=XML, caption={Configuration \texttt{conf/hbase-site.xml} en mode Standalone}]
+<configuration>
+  <property>
+    <name>hbase.cluster.distributed</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hbase.rootdir</name>
+    <value>file:///var/lib/hbase-standalone/data</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.property.dataDir</name>
+    <value>/var/lib/hbase-standalone/zookeeper</value>
+  </property>
+</configuration>
+\end{lstlisting}
+
+\subsection{Mode pseudo-distribué (\textit{Pseudo-Distributed})}
+Dédié à l'intégration et aux tests sur une seule machine, ce mode exécute chaque démon (\texttt{HMaster}, \texttt{HRegionServer}, \texttt{HQuorumPeer}) dans son propre processus JVM au-dessus d'une instance HDFS locale (\texttt{hdfs://localhost:9000/hbase}, avec \texttt{hbase.cluster.distributed = true}) \parencite{apache_hbase_config}.
+
+\subsection{Mode entièrement distribué (\textit{Fully Distributed})}
+Seul mode adapté à la production, il répartit les maîtres, les \textit{RegionServers} et un ensemble ZooKeeper externe (\texttt{HBASE\_MANAGES\_ZK=false}) sur un cluster HDFS hautement disponible \parencite{apache_hbase_config,apache_hbase_reference}. L'administrateur renseigne :
+\begin{itemize}
+  \item \texttt{conf/regionservers} : liste des noms d'hôtes exécutant un \textit{RegionServer} (ex.\ \texttt{rs1.cluster.local}, \texttt{rs2.cluster.local}, \texttt{rs3.cluster.local}) ;
+  \item \texttt{conf/backup-masters} : liste des hôtes hébergeant un HMaster de secours ;
+  \item un lien symbolique vers \texttt{hdfs-site.xml} dans \texttt{\$HBASE\_HOME/conf} (ou l'export de \texttt{HADOOP\_CONF\_DIR} dans \texttt{hbase-env.sh}) afin qu'HBase applique les paramètres HDFS tels que \texttt{dfs.replication} \parencite{apache_hbase_reference}.
+\end{itemize}
+\begin{lstlisting}[language=XML, caption={Extrait de \texttt{conf/hbase-site.xml} en mode entièrement distribué (HBase 2.5.16)}]
+<configuration>
+  <property>
+    <name>hbase.cluster.distributed</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hbase.rootdir</name>
+    <value>hdfs://mycluster-ha/hbase</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.quorum</name>
+    <value>zk1.cluster.local,zk2.cluster.local,zk3.cluster.local</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.property.clientPort</name>
+    <value>2181</value>
+  </property>
+  <property>
+    <name>hbase.regionserver.handler.count</name>
+    <value>64</value>
+  </property>
+</configuration>
+\end{lstlisting}
+
+\section{Démarrage et vérification élémentaire du cluster}
+Le lancement du cluster s'effectue depuis le maître avec \texttt{./bin/start-hbase.sh} (et son arrêt avec \texttt{./bin/stop-hbase.sh}). Quatre contrôles rapides valident le bon fonctionnement après démarrage \parencite{apache_hbase_config,apache_hbase_reference} :
+\begin{enumerate}
+  \item \textbf{Vérification des processus JVM (\texttt{jps}) :} présence de \texttt{HMaster} sur le maître (et \texttt{HQuorumPeer} si ZooKeeper est géré par HBase) et de \texttt{HRegionServer} sur chaque nœud travailleur ;
+  \item \textbf{Arborescence HDFS :} \texttt{hadoop fs -ls /hbase} confirme la création des sous-répertoires \texttt{/hbase/WALs}, \texttt{/hbase/data} et \texttt{/hbase/.tmp} ;
+  \item \textbf{Diagnostic Shell et temps réel :} \texttt{./bin/hbase shell -n <<< "status 'detailed'"} vérifie le nombre de régions actives et l'absence de régions bloquées en transition (RIT), tandis que \texttt{./bin/hbase hbtop} affiche l'activité en direct (avec \texttt{-Dhbase.client.bootstrap.servers} sous HBase 3.0.0) \parencite{apache_hbase_reference} ;
+  \item \textbf{Interfaces Web de supervision :} console du HMaster accessible par défaut sur le port \textbf{16010} et console de chaque RegionServer sur le port \textbf{16030} \parencite{apache_hbase_reference}.
+\end{enumerate}

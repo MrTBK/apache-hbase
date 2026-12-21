@@ -1,0 +1,88 @@
+\chapter{Étude de cas pratique : supervision IoT de la chaîne du froid}
+\label{chap:case_study}
+
+\noindent\textit{\textbf{Note méthodologique :} ce chapitre présente une \textbf{architecture conceptuelle et une conception de schéma proposées} sur la base des bonnes pratiques vérifiées d'Apache HBase \parencite{apache_hbase_reference}, d'OpenTSDB \parencite{opentsdb_hbase} et d'Apache Phoenix \parencite{apache_phoenix}. Aucun cluster physique n'ayant été déployé dans le cadre de ce travail, aucune mesure empirique de débit ou de latence n'est revendiquée.}
+
+\section{Définition du problème et exigences fonctionnelles}
+Une entreprise agro-industrielle et logistique exploite 50 entrepôts frigorifiques et chambres de stockage équipés de \textbf{5\,000 capteurs IoT} transmettant chacun toutes les 10 secondes la température (en °C), l'humidité relative (en \%), l'état de batterie et d'éventuels codes d'alerte thermique. Le dimensionnement volumétrique théorique s'établit ainsi :
+\begin{itemize}
+  \item \textbf{Débit d'ingestion moyen :} $5\,000 \div 10 = 500$ messages par seconde en régime nominal (avec pics temporaires lors des reconnexions réseau des passerelles) ;
+  \item \textbf{Croissance annuelle :} $500 \times 86\,400 = 43{,}2$ millions d'enregistrements par jour, soit environ \textbf{15,77 milliards de mesures par an}.
+\end{itemize}
+
+Le cahier des charges retient quatre exigences : (1) ingestion continue fiable avec \textbf{cohérence forte} afin qu'une alerte de dépassement de température soit immédiatement visible ; (2) lecture à très faible latence des dernières mesures d'un capteur et de son historique sur 24 heures ; (3) rétention glissante automatique de \textbf{180 jours} ; et (4) production quotidienne d'indicateurs de conformité thermique pour les tableaux de bord \textit{Business Intelligence}.
+
+\section{Architecture conceptuelle proposée}
+La figure~\ref{fig:case_study} décrit l'architecture en quatre couches découplées retenue pour cette plateforme \parencite{apache_hbase_reference,apache_hbase_connectors,apache_phoenix} :
+\begin{enumerate}
+  \item \textbf{Collecte et tampon :} les passerelles MQTT des 50 entrepôts publient les trames dans un bus \textbf{Apache Kafka}, absorbant les rafales sans perte lors des maintenances HBase ;
+  \item \textbf{Ingestion et calcul du préfixe :} des consommateurs distribués (API Java \texttt{BufferedMutator} ou Spark Streaming) valident les seuils d'alerte, calculent le préfixe de salage et écrivent dans \textbf{Apache HBase 2.5.16} sur HDFS ;
+  \item \textbf{Persistance opérationnelle HBase :} la table principale \texttt{iot\_mesures} héberge la télémétrie avec pré-découpage initial en 16 régions, tandis qu'une table annexe \texttt{iot\_capteurs\_ref} décrit les seuils et emplacements des entrepôts ;
+  \item \textbf{Exploitation analytique BI :} les tableaux de bord opérationnels interrogent les alertes via \textbf{Apache Phoenix 5.3.2} (JDBC), tandis que les agrégations nocturnes lourdes s'exécutent via Spark Batch sur des instantanés HDFS (\texttt{TableSnapshotScanner}) sans impacter la production \parencite{apache_hbase_reference}.
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/case_study_arch}}
+  \caption{Architecture conceptuelle proposée pour la plateforme de supervision IoT sur Apache HBase, Apache Kafka, Spark et Apache Phoenix (source : élaboration originale).}
+  \label{fig:case_study}
+\end{figure}
+
+\section{Modèle de données et stratégie de clé de ligne}
+L'utilisation d'une clé commençant directement par l'horodatage (du type \texttt{timestamp\#sensorId}) concentrerait toutes les écritures sur une unique région finale (\textit{hotspotting}). À l'inverse, la stratégie retenue associe \textbf{salage déterministe}, identifiant de capteur de longueur fixe et \textbf{horodatage inversé}, suivant les recommandations d'HBase et d'OpenTSDB \parencite{apache_hbase_datamodel,opentsdb_hbase} :
+\begin{equation}
+  \texttt{RowKey} = \texttt{<salt:2>\_<sensorId:6>\_<invertedEpochSec:10>}
+\end{equation}
+\begin{itemize}
+  \item \texttt{salt:2} (de \texttt{00} à \texttt{15}) vaut $\text{hash}(\texttt{sensorId}) \bmod 16$. Ce salage répartit uniformément les 5\,000 capteurs sur 16 régions pré-découpées tout en garantissant que \textbf{l'historique complet d'un capteur reste contigu dans une même région} ;
+  \item \texttt{sensorId:6} (ex.\ \texttt{S01042}) isole lexicographiquement chaque capteur ;
+  \item \texttt{invertedEpochSec:10} ($9\,999\,999\,999 - \text{epoch\_secondes}$) classe les mesures de la plus récente à la plus ancienne, permettant d'obtenir les $K$ dernières valeurs d'un capteur par un simple \texttt{scan} limité à $K$ lignes \parencite{apache_hbase_datamodel}.
+\end{itemize}
+
+\section{Conception DDL, insertions et requêtage HBase Shell}
+La table \texttt{iot\_mesures} utilise deux familles aux noms compacts : \texttt{m} (mesures physiques régulières : \texttt{m:t}, \texttt{m:h}, \texttt{m:b}) et \texttt{a} (alertes creuses créées uniquement en cas d'anomalie : \texttt{a:code}, \texttt{a:seuil}). Elle active la compression \texttt{GZ}, les filtres de Bloom \texttt{ROW}, \textit{Accordion} en mode \texttt{BASIC} et un TTL de 180 jours ($15\,552\,000$ secondes) \parencite{apache_hbase_shell,apache_hbase_perf} :
+
+\begin{lstlisting}[language=HBaseShell, caption={Création pré-découpée, insertion et requêtage de la table \texttt{iot\_mesures} dans HBase Shell}]
+# 1. Creation avec pre-decoupage en 16 regions et TTL de 180 jours
+hbase(main):001:0> create 'iot_mesures',
+  {NAME => 'm', VERSIONS => 1, TTL => 15552000, COMPRESSION => 'GZ',
+   BLOOMFILTER => 'ROW', IN_MEMORY_COMPACTION => 'BASIC'},
+  {NAME => 'a', VERSIONS => 1, TTL => 15552000, COMPRESSION => 'GZ',
+   BLOOMFILTER => 'ROW'},
+  SPLITS => ['01_','02_','03_','04_','05_','06_','07_','08_',
+             '09_','10_','11_','12_','13_','14_','15_']
+
+# 2. Mesure normale (instant UNIX 1765735200 -> inverted = 8234264799) : aucune cellule 'a'
+hbase(main):002:0> put 'iot_mesures', '04_S01042_8234264799', 'm:t', '4.2'
+hbase(main):003:0> put 'iot_mesures', '04_S01042_8234264799', 'm:h', '62.5'
+hbase(main):004:0> put 'iot_mesures', '04_S01042_8234264799', 'm:b', '94'
+
+# 3. Mesure 10 s plus tard (instant 1765735210 -> 8234264789) avec alerte thermique
+hbase(main):005:0> put 'iot_mesures', '04_S01042_8234264789', 'm:t', '8.7'
+hbase(main):006:0> put 'iot_mesures', '04_S01042_8234264789', 'm:h', '64.1'
+hbase(main):007:0> put 'iot_mesures', '04_S01042_8234264789', 'a:code', 'TEMP_HIGH'
+
+# 4. Consultation des 2 dernieres mesures du capteur S01042 (tri chronologique inverse)
+hbase(main):008:0> scan 'iot_mesures', {
+  STARTROW => '04_S01042_',
+  STOPROW  => '04_S01043_',
+  LIMIT    => 2
+}
+
+# 5. Filtrage des anomalies sur une fenetre temporelle du capteur
+hbase(main):009:0> scan 'iot_mesures', {
+  COLUMNS  => ['a', 'm:t'],
+  STARTROW => '04_S01042_8234264700',
+  STOPROW  => '04_S01042_8234264900',
+  FILTER   => "SingleColumnValueFilter('a', 'code', =, 'binary:TEMP_HIGH', true, true)"
+}
+\end{lstlisting}
+
+\section{Flux analytique décisionnel (BI), atouts et limites}
+Côté décisionnel, deux circuits s'articulent sans interférence \parencite{apache_hbase_reference,apache_phoenix} :
+\begin{enumerate}
+  \item \textbf{Agrégation nocturne hors production :} une tâche planifiée capture chaque nuit un instantané sans copie (\texttt{snapshot 'iot\_mesures', 'snap\_iot\_daily'}). Un traitement Spark Batch ou MapReduce lit cet instantané directement dans HDFS via \texttt{TableSnapshotScanner}, calcule les indicateurs horaires par entrepôt (moyenne, minimum, maximum, durée hors seuil) et alimente le magasin décisionnel.
+  \item \textbf{Interrogation SQL opérationnelle :} une vue Phoenix mappée sur \texttt{iot\_mesures} expose en JDBC aux outils BI les incidents en cours et les statistiques récentes sans développement Java bas niveau.
+\end{enumerate}
+
+Cette architecture élimine le \textit{hotspotting}, garantit une lecture quasi instantanée des mesures récentes, économise tout stockage pour les alertes absentes et purge automatiquement les données à 180 jours. Elle présente néanmoins trois limites identifiées : (1) rechercher simultanément toutes les alertes des 5\,000 capteurs sur la dernière heure impose soit 16 scans parallèles sur les préfixes \texttt{00\_} à \texttt{15\_}, soit un index secondaire Phoenix ; (2) stocker une ligne par tranche de 10 secondes répète la clé à chaque mesure, alors qu'un regroupement horaire sur le modèle d'OpenTSDB réduirait fortement l'empreinte disque à très grande échelle \parencite{opentsdb_hbase,wang2020iotdb} ; et (3) l'exploitation d'une pile complète Hadoop/ZooKeeper/HBase suppose une équipe d'ingénierie système dimensionnée en conséquence.

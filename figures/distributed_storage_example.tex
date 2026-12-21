@@ -1,0 +1,57 @@
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.65cm,
+  tbl/.style={rectangle, rounded corners=3pt, draw=NavyPrimary, thick, fill=blue!5, align=center, font=\footnotesize, inner sep=5pt},
+  reg/.style={rectangle, rounded corners=2pt, draw=NavyPrimary, thick, fill=SlateBg, align=center, font=\scriptsize, inner sep=4pt},
+  rs/.style={rectangle, rounded corners=3pt, draw=BlueLink, thick, fill=white, align=center, font=\scriptsize, inner sep=5pt},
+  dn/.style={rectangle, rounded corners=2pt, draw=teal!70!black, thick, fill=teal!6, align=center, font=\scriptsize, inner sep=4pt},
+  arr/.style={-{Stealth[length=2mm]}, thick, draw=NavyPrimary},
+  darr/.style={-{Stealth[length=1.8mm]}, dashed, thick, draw=teal!70!black}
+]
+  % Top: Logical table split into 3 regions
+  \node[tbl, minimum width=13.2cm] (table) {\textbf{Table logique \texttt{mesures\_iot}} -- Clés triées lexicographiquement par plages contiguës (\textit{Auto-Sharding})};
+
+  \node[reg, below=0.45cm of table.south west, anchor=north west, minimum width=4.1cm] (r1)
+    {\textbf{Région R1} : \texttt{["" , "05\_")}\\Store \texttt{m} + Store \texttt{a}};
+  \node[reg, right=0.45cm of r1, minimum width=4.1cm] (r2)
+    {\textbf{Région R2} : \texttt{["05\_" , "10\_")}\\Store \texttt{m} + Store \texttt{a}};
+  \node[reg, right=0.45cm of r2, minimum width=4.1cm] (r3)
+    {\textbf{Région R3} : \texttt{["10\_" , "")}\\Store \texttt{m} + Store \texttt{a}};
+
+  % Middle: RegionServers hosting the regions
+  \node[rs, below=0.55cm of r1, minimum width=4.1cm] (rs1)
+    {\textbf{RegionServer 1}\\Sert R1 (\texttt{HFile\_1a}, \texttt{HFile\_1b})\\Localité HDFS sur DN1};
+  \node[rs, below=0.55cm of r2, minimum width=4.1cm] (rs2)
+    {\textbf{RegionServer 2}\\Sert R2 (\texttt{HFile\_2a})\\Localité HDFS sur DN2};
+  \node[rs, below=0.55cm of r3, minimum width=4.1cm] (rs3)
+    {\textbf{RegionServer 3}\\Sert R3 (\texttt{HFile\_3a}, \texttt{HFile\_3b})\\Localité HDFS sur DN3};
+
+  % Bottom: HDFS DataNodes with 3x replicated blocks
+  \node[dn, below=0.8cm of rs1, xshift=-0.8cm, minimum width=3.0cm] (dn1)
+    {\textbf{DataNode 1}\\Blocs R1 ($\times 1$)\\Réplica R3 ($\times 2$)};
+  \node[dn, right=0.35cm of dn1, minimum width=3.0cm] (dn2)
+    {\textbf{DataNode 2}\\Blocs R2 ($\times 1$)\\Réplica R1 ($\times 2$)};
+  \node[dn, right=0.35cm of dn2, minimum width=3.0cm] (dn3)
+    {\textbf{DataNode 3}\\Blocs R3 ($\times 1$)\\Réplica R2 ($\times 2$)};
+  \node[dn, right=0.35cm of dn3, minimum width=3.0cm] (dn4)
+    {\textbf{DataNode 4}\\Réplicas R1 ($\times 3$),\\R2 ($\times 3$), R3 ($\times 3$)};
+
+  % Arrows
+  \draw[arr] (table.south -| r1.north) -- (r1.north);
+  \draw[arr] (table.south -| r2.north) -- (r2.north);
+  \draw[arr] (table.south -| r3.north) -- (r3.north);
+  \draw[arr] (r1) -- (rs1);
+  \draw[arr] (r2) -- (rs2);
+  \draw[arr] (r3) -- (rs3);
+
+  \draw[arr] (rs1.south) -- (dn1.north);
+  \draw[darr] (rs1.south) -- (dn2.north);
+  \draw[darr] (rs1.south) -- (dn4.north);
+
+  \draw[arr] (rs2.south) -- (dn2.north);
+  \draw[darr] (rs2.south) -- (dn3.north);
+  \draw[darr] (rs2.south) -- (dn4.north);
+
+  \draw[arr] (rs3.south) -- (dn3.north);
+  \draw[darr] (rs3.south) -- (dn1.north);
+  \draw[darr] (rs3.south) -- (dn4.north);
+\end{tikzpicture}

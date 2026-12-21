@@ -1,0 +1,62 @@
+\chapter{Modèle de données d'Apache HBase}
+\label{chap:data_model}
+
+Bien que souvent qualifié de base orientée colonnes, Apache HBase repose plus exactement sur une structure de \textbf{carte multidimensionnelle creuse, distribuée, persistante et triée} (\textit{sparse, distributed, persistent multi-dimensional sorted map}), indexée par clé de ligne, nom de colonne et horodatage \parencite{chang2006bigtable,apache_hbase_datamodel}. Chaque valeur applicative y est manipulée comme un tableau d'octets brut (\texttt{byte[]}), sans typage imposé par le moteur de stockage.
+
+\section{Concepts fondamentaux et hiérarchie logique}
+Le modèle de données s'articule autour de sept notions hiérarchisées \parencite{apache_hbase_datamodel,apache_hbase_reference} :
+
+\begin{itemize}
+  \item \textbf{Espace de noms (\textit{Namespace}) et Table :} une table regroupe un ensemble de lignes sous un espace de noms logique (\texttt{default} pour les tables ordinaires, \texttt{hbase} pour les tables système comme \texttt{hbase:meta}).
+  \item \textbf{Ligne (\textit{Row}) et Clé de ligne (\textit{Row Key}) :} chaque ligne est identifiée de manière unique par une \textit{Row Key} binaire de longueur variable. Toutes les lignes d'une table sont triées strictement selon l'ordre lexicographique binaire des clés (\textit{byte lexicographical order}) \parencite{apache_hbase_datamodel}.
+  \item \textbf{Famille de colonnes (\textit{Column Family}) :} regroupe physiquement des colonnes partageant les mêmes profils d'accès et propriétés de stockage (compression, durée de vie TTL, cache en mémoire, nombre maximal de versions, filtre de Bloom). Les familles doivent être déclarées statiquement à la création de la table et rester peu nombreuses, idéalement entre \textbf{1 et 3 par table}, car chaque famille engendre ses propres tampons mémoire et fichiers disque \parencite{apache_hbase_datamodel,apache_hbase_reference}.
+  \item \textbf{Qualificatif de colonne (\textit{Column Qualifier}) :} désigne un attribut particulier à l'intérieur d'une famille, noté \texttt{famille:qualificatif} (par exemple \texttt{m:temp}). Entièrement dynamiques, les qualificatifs ne sont pas déclarés dans le schéma et peuvent atteindre plusieurs millions de noms distincts selon les lignes \parencite{apache_hbase_datamodel}.
+  \item \textbf{Cellule (\textit{Cell}), Horodatage (\textit{Timestamp}) et Versions :} une cellule constitue l'unité élémentaire associée à une coordonnée \texttt{(RowKey, CF:Qualifier, Timestamp) -> Value}. L'horodatage est un entier signé de 64 bits (temps UNIX en millisecondes attribué par le \textit{RegionServer} lors de l'écriture, ou fourni explicitement par le client) \parencite{chang2006bigtable,apache_hbase_reference}. Plusieurs \textbf{versions} d'une même colonne coexistent par ordre décroissant d'horodatage ; par défaut, \texttt{VERSIONS} vaut \texttt{1} et \texttt{MIN\_VERSIONS} vaut \texttt{0} \parencite{apache_hbase_reference}.
+\end{itemize}
+
+La figure~\ref{fig:data_model} synthétise cette organisation logique sur un exemple de télémétrie environnementale.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/hbase_data_model}}
+  \caption{Vue logique du modèle de données Apache HBase illustrant le tri lexicographique par Row Key, les familles de colonnes, les versions horodatées et la sparsité (source : élaboration originale d'après \textcite{apache_hbase_datamodel}).}
+  \label{fig:data_model}
+\end{figure}
+
+\section{Représentation creuse et organisation logique vs physique}
+Sur le plan logique, une table HBase s'apparente à une matrice très clairsemée (\textit{sparse}) où chaque ligne ne renseigne que quelques attributs pertinents. Sur le plan physique, HBase n'adopte pas un format analytique colonne par colonne (comme Parquet), mais une \textbf{organisation orientée familles de colonnes} \parencite{apache_hbase_datamodel,apache_hbase_reference} :
+\begin{enumerate}
+  \item Au sein d'une région, chaque famille de colonnes est stockée séparément dans un répertoire distinct sur HDFS, produisant ses propres fichiers \texttt{HFile}.
+  \item À l'intérieur d'un fichier \texttt{HFile}, seules les cellules effectivement écrites existent physiquement sous forme d'enregistrements \texttt{KeyValue} triés selon le quadruple ordonné :
+  \[
+    (\text{RowKey} \uparrow,\; \text{ColumnFamily} \uparrow,\; \text{ColumnQualifier} \uparrow,\; \text{Timestamp} \downarrow)
+  \]
+\end{enumerate}
+
+Deux conséquences pratiques majeures découlent de cette organisation. Premièrement, les attributs absents (équivalents de \texttt{NULL} en SQL) n'occupent strictement \textbf{aucun octet} sur disque ni en mémoire. Deuxièmement, comme chaque enregistrement \texttt{KeyValue} répète sa clé de ligne, sa famille et son qualificatif, l'adoption de noms compacts pour les familles et qualificatifs (ex.\ \texttt{m:t} plutôt que \texttt{mesures:temperature}) et l'encodage de préfixes de clés réduisent notablement l'empreinte mémoire et disque \parencite{apache_hbase_datamodel,apache_hbase_reference}.
+
+\section{Suppressions logiques (\textit{Tombstones}) et garanties ACID}
+Les fichiers \texttt{HFile} stockés sur HDFS étant strictement immuables, une opération de suppression ne modifie aucun fichier existant sur place : elle insère un marqueur logique nommé \textbf{pierre tombale (\textit{tombstone})} \parencite{apache_hbase_reference}. HBase gère trois portées de marqueurs :
+\begin{itemize}
+  \item \textbf{Delete :} masque une version précise d'une cellule à un horodatage donné ;
+  \item \textbf{Delete Column :} masque l'ensemble des versions d'un qualificatif jusqu'à l'horodatage du marqueur ;
+  \item \textbf{Delete Family :} masque toutes les colonnes et versions d'une famille pour une ligne donnée \parencite{apache_hbase_reference}.
+\end{itemize}
+La documentation officielle signale une subtilité importante liée aux pierres tombales : un marqueur posé à l'instant $T$ masque également toute nouvelle écriture \texttt{Put} portant un horodatage inférieur ou égal à $T$, tant que la compaction majeure suivante n'a pas purgé physiquement le marqueur \parencite{apache_hbase_reference}. Par ailleurs, la conservation ou l'expiration automatique des anciennes cellules s'administre déclarativement via \texttt{TTL} (\textit{Time To Live}) et \texttt{KEEP\_DELETED\_CELLS}.
+
+Concernant les garanties transactionnelles, la spécification officielle précise qu'Apache HBase \textbf{n'offre pas de transactions ACID multi-lignes natives}, mais fournit des garanties rigoureuses à l'échelle de la ligne unique \parencite{apache_hbase_acid} :
+\begin{itemize}
+  \item \textbf{Atomicité :} toute mutation sur une seule ligne (\texttt{Put}, \texttt{Delete}, \texttt{checkAndPut}, incréments) est strictement atomique, y compris lorsqu'elle touche plusieurs familles de colonnes de cette ligne. En revanche, un lot multi-lignes (\textit{batch}) peut réussir partiellement.
+  \item \textbf{Cohérence et isolation :} un \texttt{Get} ou chaque ligne retournée par un \texttt{Scan} expose un état cohérent ayant réellement existé (sauf découpage intra-ligne volontaire via \texttt{Scan.setBatch}). Les balayages n'implémentent pas l'isolation par instantané global (\textit{Snapshot Isolation}), mais un niveau équivalent à \textbf{Read Committed} basé sur l'horodatage de validation interne (MVCC) \parencite{apache_hbase_acid}.
+  \item \textbf{Visibilité et durabilité :} toute écriture acquittée est immédiatement visible de tous les lecteurs (sans retour en arrière temporel possible) et durablement journalisée avant réponse \parencite{apache_hbase_acid}.
+\end{itemize}
+
+\section{Comparaison entre modèle relationnel et représentation HBase}
+La figure~\ref{fig:rel_vs_hbase} met en regard le stockage d'un même jeu de mesures IoT creuses dans un SGBDR et dans HBase. Dans une table relationnelle, la colonne \texttt{alerte} doit être déclarée pour tous les tuples (générant des valeurs \texttt{NULL} majoritaires) et la gestion de plusieurs versions historiques impose soit une clé primaire composite et la duplication des autres attributs, soit une table d'historique annexe nécessitant des jointures. Dans HBase, l'isolément physique par famille de colonnes permet de stocker de manière dense les mesures dans la famille \texttt{m} avec leur historique natif, et de n'écrire des entrées dans la famille \texttt{meta} que pour les capteurs effectivement en alerte \parencite{chang2008bigtable,apache_hbase_datamodel}.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/relational_vs_hbase}}
+  \caption{Comparaison structurelle d'un jeu de données creux entre un modèle relationnel normalisé et la séparation physique par familles de colonnes d'Apache HBase (source : élaboration originale d'après \textcite{apache_hbase_datamodel}).}
+  \label{fig:rel_vs_hbase}
+\end{figure}

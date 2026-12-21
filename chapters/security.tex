@@ -1,0 +1,39 @@
+\chapter{Sécurité, disponibilité et tolérance aux pannes}
+\label{chap:security}
+
+Un principe fondamental doit être souligné d'emblée : \textbf{par défaut, les mécanismes de sécurité avancés d'Apache HBase ne sont pas activés} \parencite{apache_hbase_security}. Dans une installation standard, l'authentification est configurée en mode \texttt{simple}, l'autorisation (\texttt{hbase.security.authorization}) est positionnée à \texttt{false} depuis HBase 2.x, les interfaces Web servent le trafic en HTTP non chiffré et le chiffrement TLS des appels RPC demeure désactivé \parencite{apache_hbase_security,apache_hbase_reference}. Tout déploiement exposé ou multi-utilisateurs exige donc une configuration explicite.
+
+\section{Authentification, Kerberos et sécurisation des interfaces}
+Apache HBase prend en charge deux modes d'authentification via \texttt{hbase.\allowbreak security.\allowbreak authentication} \parencite{apache_hbase_security} :
+\begin{itemize}
+  \item \textbf{Mode \texttt{simple} (par défaut) :} le cluster accepte le nom d'utilisateur système annoncé par le client sans preuve cryptographique ; la documentation avertit explicitement que ce mode ne protège pas contre des utilisateurs malveillants.
+  \item \textbf{Mode \texttt{kerberos} (production) :} repose sur un KDC Kerberos et SASL. Chaque nœud HMaster, RegionServer et ZooKeeper utilise un principal dédié (ex.\ \texttt{hbase/\_HOST@REALM}) et un fichier \texttt{keytab} protégé en lecture restreinte, tandis que les clients s'authentifient par ticket renouvelable et configuration JAAS \parencite{apache_hbase_security}.
+\end{itemize}
+
+Lorsque des clients accèdent à HBase via les passerelles \textbf{REST} ou \textbf{Thrift}, la passerelle s'authentifie auprès du cluster avec sa propre identité de service ; sans configuration de délégation (\textit{doAs}), toutes les requêtes héritent de ses droits \parencite{apache_hbase_security}. Les interfaces Web d'administration (ports 16010 et 16030) peuvent quant à elles être protégées par \textbf{SPNEGO} (Kerberos HTTP) ou par \textbf{LDAP}, la liste explicite des administrateurs autorisés à accéder aux actions sensibles étant contrôlée via \texttt{hbase.security.authentication.ldap.admin.users} (fonctionnalité introduite par \texttt{HBASE-29244}) \parencite{apache_hbase_security,apache_hbase_reference}.
+
+\section{Autorisation, contrôle d'accès (ACL) et étiquettes de visibilité}
+L'activation du contrôle d'accès impose de définir \texttt{hbase.security.authorization = true} et de charger le coprocesseur \texttt{org.apache.hadoop.hbase.security.access.AccessController} sur les maîtres et les \textit{RegionServers} \parencite{apache_hbase_security}. Les privilèges (\texttt{R} lecture, \texttt{W} écriture, \texttt{X} exécution, \texttt{C} création, \texttt{A} administration) sont accordés via la commande \texttt{grant} selon six portées hiérarchiques : \textbf{Superuser} (\texttt{hbase.superuser}), \textbf{Global}, \textbf{Namespace}, \textbf{Table}, \textbf{ColumnFamily} et \textbf{Cell} \parencite{apache_hbase_security}.
+
+Les autorisations au niveau de la cellule ainsi que les \textbf{étiquettes de visibilité (\textit{Visibility Labels})}, fournies par le coprocesseur \texttt{VisibilityController} (\texttt{add\_labels}, expressions booléennes d'étiquettes associées aux cellules), s'appuient techniquement sur les balises (\textit{Tags}) embarquées dans le format \textbf{HFile v3} \parencite{apache_hbase_hfile,apache_hbase_security}. Ce dispositif doit impérativement être consolidé au niveau des couches sous-jacentes : permissions HDFS strictes sur le répertoire racine HBase (\texttt{hadoop fs -chmod 700 /hbase}) et authentification SASL avec ACL sur les nœuds ZooKeeper \parencite{apache_hbase_security,hunt2010zookeeper}.
+
+\section{Chiffrement des données en transit et au repos}
+La confidentialité cryptographique s'applique à deux niveaux complémentaires, tous deux inactifs par défaut \parencite{apache_hbase_security} :
+\begin{itemize}
+  \item \textbf{En transit :} au-delà du chiffrement SASL/Kerberos (\texttt{hbase.rpc.protection = privacy}), Apache HBase supporte nativement \textbf{TLS sur les communications RPC Netty} (client-serveur et inter-nœuds) \textbf{depuis la version 2.6.0}, activé via \texttt{hbase.server.netty.tls.enabled = true} et \texttt{hbase.client.netty.tls.enabled = true} avec \textit{keystores} et \textit{truststores} Java \parencite{apache_hbase_security,apache_hbase_reference}. L'interface Web bascule en HTTPS via \texttt{hbase.ssl.enabled = true}.
+  \item \textbf{Au repos :} HBase chiffre les blocs des nouveaux fichiers HFile v3 (ainsi que les journaux WAL associés) par l'algorithme \textbf{AES en mode CTR sans remplissage (\texttt{AES/CTR/NoPadding})} à l'aide d'un fournisseur de clés JCE configuré sur la grappe, chaque fichier stockant sa clé de données chiffrée dans la remorque Protobuf du HFile v3 \parencite{apache_hbase_security,apache_hbase_hfile}.
+\end{itemize}
+
+\section{Réplication inter-clusters, sauvegardes et haute disponibilité}
+La continuité d'activité repose sur la combinaison d'une tolérance locale (HMaster de secours, découpage WAL après panne de serveur, réplicas de lecture en mode \textit{timeline-consistent}) et de trois architectures de \textbf{réplication inter-clusters} pilotées par les commandes \texttt{add\_peer} et \texttt{enable\_table\_replication} \parencite{apache_hbase_ops} :
+\begin{enumerate}
+  \item \textbf{Réplication asynchrone par WAL :} le cluster source diffuse au fil de l'eau les mutations journalisées vers un ou plusieurs clusters pairs distants, minimisant l'impact sur la latence locale au prix d'une perte potentielle des dernières écritures en cas de sinistre total brutal. La cohérence entre paires se contrôle avec l'utilitaire MapReduce \texttt{VerifyReplication}. À compter d'\textbf{HBase 3.0.0}, l'état des files de réplication n'est plus stocké dans ZooKeeper mais dans la table système \texttt{hbase:replication} \parencite{apache_hbase_ops,apache_hbase_reference}.
+  \item \textbf{Réplication sérielle (\textit{Serial Replication}) :} garantit que l'ordre d'application des mutations sur le cluster réplica respecte strictement l'ordre chronologique d'origine, évitant les divergences lors de bascules de régions \parencite{apache_hbase_ops}.
+  \item \textbf{Réplication synchrone (\textit{Synchronous Replication}) :} conçue pour la tolérance aux sinistres avec objectif de perte de données nulle (RPO = 0), elle couple deux clusters dans des états explicites \texttt{ACTIVE} / \texttt{STANDBY} administrés par \texttt{transit\_peer\_sync\_replication\_state}, le site passif rejetant toute lecture ou écriture tant qu'il n'est pas promu \parencite{apache_hbase_ops}.
+\end{enumerate}
+
+Enfin, la protection contre les corruptions applicatives s'appuie sur deux outils natifs \parencite{apache_hbase_ops,apache_hbase_reference} :
+\begin{itemize}
+  \item \textbf{Instantanés (\textit{Snapshots}) :} activés par défaut (\texttt{hbase.snapshot.enabled = true}), ils figent les métadonnées d'une table et les pointeurs vers ses \textit{HFiles} immuables \textbf{sans copie physique immédiate} (\texttt{snapshot 'table', 'nom\_snap'}), et peuvent être exportés vers HDFS ou un stockage objet cloud (S3, Azure) via \texttt{ExportSnapshot}. La documentation précise que le clonage d'un instantané ne recopie pas les ACL associées à la table d'origine \parencite{apache_hbase_reference}.
+  \item \textbf{Sauvegardes complètes et incrémentales (\textit{Backup \& Restore}) :} exécutées via MapReduce par un superutilisateur (\texttt{hbase backup create full|incremental <uri> -t <tables>} et \texttt{hbase restore}), elles archivent l'état cohérent vers \texttt{hdfs://}, \texttt{webhdfs://} ou \texttt{s3a://} avec contrôle du parallélisme et de la bande passante \parencite{apache_hbase_ops}.
+\end{itemize}

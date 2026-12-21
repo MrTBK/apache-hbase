@@ -1,0 +1,101 @@
+\chapter{Étude comparative : HBase, Cassandra, MongoDB et bases relationnelles}
+\label{chap:comparison}
+
+Dans une architecture de \textit{Business Intelligence} moderne, la sélection d'un moteur de base de données procède d'un arbitrage précis entre exigences de cohérence, modèle de requêtes, disponibilité et charge opérationnelle \parencite{cattell2011scalable,corbellini2017persisting}. Ce chapitre confronte \textbf{Apache HBase} à trois références majeures : \textbf{Apache Cassandra}, \textbf{MongoDB} et les \textbf{SGBDR classiques (PostgreSQL)}.
+
+\section{Analyse architecturale et compromis CAP / PACELC}
+
+\subsection{Apache HBase vs Apache Cassandra}
+Bien que partageant tous deux un moteur LSM-Tree sur disque et une modélisation par familles de colonnes, HBase et Cassandra incarnent deux pôles opposés du théorème CAP et du modèle PACELC \parencite{gilbert2002cap,abadi2012pacelc} :
+\begin{itemize}
+  \item \textbf{Apache HBase (profil PC/EC) :} adopte une topologie maître-travailleurs adossée à HDFS et ZooKeeper. Un unique \textit{RegionServer} gérant chaque région primaire à un instant donné, HBase fournit une \textbf{cohérence forte au niveau de la ligne} sans mécanisme coûteux de quorum applicatif \parencite{apache_hbase_acid}. En contrepartie, la perte d'un serveur entraîne une brève indisponibilité en écriture le temps de la réassignation et du rejeu WAL (hors réplicas de lecture) \parencite{apache_hbase_arch}.
+  \item \textbf{Apache Cassandra (profil PA/EL par défaut) :} reprend le modèle décentralisé d'Amazon Dynamo en anneau \textit{peer-to-peer} sans maître, avec partitionnement par hachage cohérent et protocole \textit{gossip} \parencite{lakshman2010cassandra,apache_cassandra_docs}. Elle offre une disponibilité élevée et une tolérance multi-centres de données native, avec une cohérence ajustable par requête (\texttt{ONE}, \texttt{LOCAL\_QUORUM}, \texttt{ALL}) et des transactions légères linéarisables (LWT) fondées sur Paxos \parencite{apache_cassandra_docs}.
+\end{itemize}
+Sur le plan des benchmarks normalisés (\textbf{YCSB}), \textcite{cooper2010ycsb} et l'étude expérimentale comparative sur dix moteurs NoSQL conduite par \textcite{abramova2014nosql} montrent que Cassandra obtient généralement des débits soutenus en écriture aléatoire pure grâce à l'absence de synchronisation HDFS, tandis qu'HBase reste très compétitif en lecture ordonnée par clé et en balayages de plages (\textit{Range Scans}) grâce au tri global des clés par région et au cache hybride.
+
+\subsection{Apache HBase vs MongoDB}
+\textbf{MongoDB} est une base orientée documents (format BSON) reposant sur le moteur \textbf{WiredTiger}, qui associe contrôle de concurrence multiversion (MVCC), journalisation WAL locale, points de contrôle périodiques et compression par défaut Snappy (ou zstd pour les séries temporelles) \parencite{mongodb_docs}. Sa haute disponibilité s'appuie sur les \textit{Replica Sets} (un primaire élu et des secondaires synchronisés via l'\textit{oplog}) et sa montée en charge horizontale sur le \textit{Sharding} \parencite{mongodb_docs}. Face à HBase, MongoDB offre un langage de requêtage documentaire expressif, un pipeline d'agrégation natif, de multiples index secondaires et des \textbf{transactions ACID multi-documents} \parencite{mongodb_docs}, mais subit une pression RAM plus élevée lorsque la taille des index dépasse la mémoire disponible et s'intègre moins nativement aux traitements pétaoctet sous HDFS.
+
+\subsection{Apache HBase vs PostgreSQL (SGBDR)}
+\textbf{PostgreSQL} incarne l'état de l'art des SGBD relationnels-objets : langage SQL complet, optimiseur relationnel avancé, intégrité référentielle stricte, types extensibles (incluant \texttt{JSONB}) et \textbf{transactions ACID complètes multi-lignes et multi-tables} soutenues par son mécanisme \textbf{MVCC} \parencite{postgresql_docs}. Centré nativement sur un serveur primaire (le partitionnement horizontal distribué nécessitant des extensions externes), PostgreSQL domine largement HBase en expressivité SQL et en cohérence transactionnelle complexe tant que les volumes demeurent à l'échelle du serveur ou de quelques téraoctets structurés \parencite{cattell2011scalable,corbellini2017persisting}.
+
+\section{Tableau comparatif multicritères}
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}p{3.25cm}>{\raggedright\arraybackslash}p{3.25cm}>{\raggedright\arraybackslash}p{3.25cm}>{\raggedright\arraybackslash}p{3.25cm}@{}}
+  \caption{Comparaison multicritères d'Apache HBase, Apache Cassandra, MongoDB et PostgreSQL \parencite{apache_hbase_reference,apache_cassandra_docs,mongodb_docs,postgresql_docs}}
+  \label{tab:comparison_db} \\
+  \toprule
+  \textbf{Critère} & \textbf{Apache HBase} & \textbf{Apache Cassandra} & \textbf{MongoDB} & \textbf{PostgreSQL} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Critère} & \textbf{Apache HBase} & \textbf{Apache Cassandra} & \textbf{MongoDB} & \textbf{PostgreSQL} \\
+  \midrule
+  \endhead
+  \bottomrule
+  \endfoot
+
+  \textbf{Modèle de données} &
+  Familles de colonnes (carte triée creuse 4D) &
+  Familles de colonnes / tables partitionnées (CQL) &
+  Orienté documents (BSON, structures imbriquées) &
+  Relationnel strict (tables normalisées + \texttt{JSONB}) \\
+  \midrule
+
+  \textbf{Architecture} &
+  Maître-travailleurs (HMaster, RS) sur HDFS + ZooKeeper &
+  Décentralisée \textit{peer-to-peer} sans maître (\textit{gossip}) &
+  \textit{Replica Sets} (Primaire/Secondaires) + \textit{Sharding} &
+  Serveur centralisé (réplication primaire/secondaire, MVCC) \\
+  \midrule
+
+  \textbf{Scalabilité} &
+  Horizontale linéaire, scission automatique par plages &
+  Horizontale linéaire, hachage cohérent, multi-DC natif &
+  Horizontale par \textit{sharding} configuré + verticale &
+  Principalement verticale (horizontale via extensions) \\
+  \midrule
+
+  \textbf{Cohérence (CAP / ACID)} &
+  Forte (CP / PC-EC) ; ACID par ligne ; scans \textit{Read Committed} &
+  Ajustable (AP / PA-EL par défaut) ; LWT Paxos par partition &
+  Forte sur primaire ; ACID multi-documents (\texttt{majority}) &
+  ACID complet multi-lignes et multi-tables (MVCC strict) \\
+  \midrule
+
+  \textbf{Disponibilité} &
+  Haute via basculement RS/Master (brève pause WAL ; réplicas lecture) &
+  Très haute (aucun SPOF maître, multi-DC actif-actif) &
+  Haute via élection automatique dans les \textit{Replica Sets} &
+  Haute via réplication streaming et bascule externe \\
+  \midrule
+
+  \textbf{Capacités de requêtage} &
+  API \texttt{Get}/\texttt{Put}/\texttt{Scan} + filtres ; SQL via Phoenix/Hive &
+  CQL (accès par clé de partition) ; pas de jointures distribuées &
+  Requêtage documentaire riche, agrégations, index multiples &
+  SQL complet, jointures avancées, fenêtrage, vues, CTE \\
+  \midrule
+
+  \textbf{Profil de performance} &
+  Très haut débit écriture et scans par plages ; faible latence sur clé &
+  Très haut débit écriture distribuée ; latence faible et prévisible &
+  Équilibré lecture/écriture ; indexation agile (WiredTiger) &
+  Excellent en OLTP relationnel et analytique structuré \\
+  \midrule
+
+  \textbf{Cas d'usage typiques} &
+  Séries temporelles Hadoop, journaux massifs, \textit{System of Record} CP &
+  Télémétrie globale toujours disponible, messagerie multi-DC &
+  Catalogues produits, CMS, API web agiles, profils JSON &
+  ERP, finance, gestion transactionnelle, entrepôts structurés \\
+  \midrule
+
+  \textbf{Limites principales} &
+  Pile lourde (HDFS/ZK), pas de SQL/jointures natifs, réglage GC/compactions &
+  Modélisation stricte par requête, cohérence forte coûteuse &
+  Empreinte RAM des index, coût des transactions cross-shard &
+  Passage à l'échelle horizontal complexe à l'échelle pétaoctet \\
+\end{longtable}
+}

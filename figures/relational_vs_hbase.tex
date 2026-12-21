@@ -1,0 +1,41 @@
+\begin{tikzpicture}[
+  box/.style={rectangle, rounded corners=3pt, draw=NavyPrimary!80, thick, fill=white, inner sep=6pt, font=\scriptsize, align=left},
+  title/.style={rectangle, fill=SlateBg, draw=NavyPrimary, rounded corners=2pt, font=\footnotesize\bfseries\color{NavyPrimary}, align=center, minimum width=6.1cm, inner sep=4pt}
+]
+  % Left: Relational
+  \node[title] (rt) {Modèle Relationnel (SGBDR -- stockage par ligne)};
+  \node[box, below=0.22cm of rt, minimum width=6.1cm] (rb) {
+    \textbf{Schéma fixe (table \texttt{mesures}) :}\\[4pt]
+    \begin{tabular}{@{}llll@{}}
+      \toprule
+      \texttt{id} & \texttt{temp} & \texttt{hum} & \texttt{alerte} \\
+      \midrule
+      S104 & 24.6 & 58.2 & \textit{NULL} \\
+      S209 & 31.8 & \textit{NULL} & SEUIL \\
+      \bottomrule
+    \end{tabular}\\[6pt]
+    $\bullet$ Colonnes déclarées à l'avance (DDL rigide).\\
+    $\bullet$ Marqueurs \texttt{NULL} gérés dans chaque tuple.\\
+    $\bullet$ Historique exige une table annexe dédiée.\\
+    $\bullet$ Jointures SQL natives et ACID multi-tables.
+  };
+
+  % Right: HBase
+  \node[title, right=1.1cm of rt, fill=teal!10, draw=teal!70!black, text=teal!70!black] (ht)
+    {Modèle HBase (stockage physique par famille)};
+  \node[box, below=0.22cm of ht, draw=teal!70!black, minimum width=6.5cm] (hb) {
+    \textbf{HFile Famille \texttt{m}} (trié par clé, versionné) :\\
+    \texttt{(S104, m:hum,  t2) -> 58.2}\\
+    \texttt{(S104, m:temp, t2) -> 24.6}\\
+    \texttt{(S104, m:temp, t1) -> 24.1}\\
+    \texttt{(S209, m:temp, t3) -> 31.8}\\[4pt]
+    \textbf{HFile Famille \texttt{meta}} (fichiers isolés) :\\
+    \texttt{(S209, meta:alerte, t3) -> SEUIL}\\[5pt]
+    $\bullet$ Colonnes absentes non écrites (0 octet).\\
+    $\bullet$ Qualificatifs dynamiques et multiversioning natif.
+  };
+
+  % Arrow between
+  \draw[-{Stealth[length=2.4mm]}, very thick, draw=NavyPrimary]
+    (rb.east) -- node[above, font=\scriptsize\bfseries] {Dénormalisation} (hb.west);
+\end{tikzpicture}

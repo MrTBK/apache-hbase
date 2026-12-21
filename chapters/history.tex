@@ -1,0 +1,47 @@
+\chapter{Historique et évolution d'Apache HBase}
+\label{chap:history}
+
+L'évolution d'Apache HBase sur près de deux décennies reflète la maturation progressive des systèmes de stockage distribués de la sphère Hadoop, depuis un prototype universitaire inspiré de Google jusqu'à une plateforme industrielle dotée d'une pile asynchrone hors-tas et d'une couche de registre découplée de ZooKeeper.
+
+\section{De Google Bigtable aux débuts sous Hadoop (2006--2010)}
+L'impulsion originelle provient de la publication de l'article sur \textbf{Bigtable} au symposium OSDI en novembre 2006 \parencite{chang2006bigtable}. Dès 2007, l'entreprise \textbf{Powerset} (spécialisée dans la recherche en langage naturel) lance le développement d'HBase sous forme de sous-projet contribué au cœur d'Apache Hadoop afin de disposer d'un magasin structuré temps réel au-dessus de HDFS \parencite{george2011hbase,borthakur2011facebook}.
+
+Les premières versions expérimentales (séries \texttt{0.15} à \texttt{0.20}) valident le principe du découpage en régions sur HDFS, puis remplacent le protocole de coordination initial par \textbf{Apache ZooKeeper} afin de fiabiliser l'élection du maître et la détection de panne \parencite{hunt2010zookeeper,george2011hbase}. Le \textbf{4 mai 2010}, l'Apache Software Foundation promeut Apache HBase au rang de \textbf{Top-Level Project (TLP)}, consacrant sa gouvernance autonome et l'essor rapide de sa communauté \parencite{apache_hbase_tlp}.
+
+\section{Industrialisation et maturité des séries 0.9x et 1.x (2010--2018)}
+La période 2010--2014 voit la montée en production à grande échelle chez des acteurs tels que Facebook (plateforme Messages) et Adobe \parencite{borthakur2011facebook,apache_hbase_poweredby}. Sur le plan technique, les séries \texttt{0.90} à \texttt{0.98} introduisent les \textbf{coprocesseurs} (inspirés des mécanismes serveur de Bigtable), le format \textbf{HFile v2} muni d'index multi-niveaux et de filtres de Bloom intégrés par bloc, puis le format \textbf{HFile v3} supportant les balises par cellule (\textit{Tags}) pour les ACL cellulaires, les étiquettes de visibilité et le chiffrement au repos \parencite{apache_hbase_hfile,apache_hbase_security}.
+
+La sortie d'\textbf{Apache HBase 1.0} marque l'engagement de stabilité des API clientes (\texttt{Connection}, \texttt{Table}, \texttt{Admin}), l'intégration des \textbf{réplicas de régions en lecture seule} (\textit{Region Replicas}) pour tolérer les pannes temporaires de \textit{RegionServer} sur les lectures, ainsi que la réplication inter-clusters asynchrone mature \parencite{apache_hbase_reference,apache_hbase_ops}.
+
+\section{Révolution architecturale de la série 2.x (2018--2026)}
+La branche \textbf{Apache HBase 2.0} opère une refonte profonde du plan de contrôle et de la gestion mémoire \parencite{apache_hbase_arch,apache_hbase_inmemory} :
+\begin{itemize}
+  \item \textbf{Assignment Manager v2 (AMv2) et Procedure v2 (Pv2) :} remplacement des transitions d'état fragiles gérées dans ZooKeeper par un moteur déterministe à machines à états finis persisté dans le maître, supprimant la majorité des incohérences d'assignation de régions. De plus, l'ancien mode où le HMaster hébergeait des régions est abandonné car sujet aux blocages (\textit{deadlocks}) \parencite{apache_hbase_reference}.
+  \item \textbf{Write-Ahead Log asynchrone (\texttt{AsyncFSWAL}) :} écriture réseau asynchrone par défaut vers les \textit{DataNodes} HDFS via Netty, réduisant la contention des verrous par rapport au client HDFS historique \parencite{apache_hbase_arch}.
+  \item \textbf{Chemin de lecture/écriture hors-tas (\textit{Off-Heap}) et \textit{Accordion} :} introduction des tampons \texttt{ByteBuffAllocator} (HBase 2.3+) et de la compaction en mémoire \textit{Accordion}, conçue avec Yahoo! pour diminuer les pauses du ramasse-miettes JVM et l'amplification d'écriture \parencite{bortnikov2018accordion,apache_hbase_inmemory}.
+  \item \textbf{Sécurité réseau renforcée (HBase 2.6.x) :} prise en charge native du chiffrement \textbf{TLS} sur les échanges RPC Netty à partir de la version \textbf{2.6.0}, validation complète de \textbf{JDK 17} et priorité temporelle dans le \textit{BucketCache} (\texttt{HBASE-28463}) \parencite{apache_hbase_security,apache_hbase_reference}.
+\end{itemize}
+
+\section{État des branches stables et transition vers HBase 3.0.0 en 2026}
+D'après la page officielle des publications consultée en décembre 2026 \parencite{apache_hbase_downloads}, trois branches structurantes coexistent :
+\begin{table}[H]
+  \centering
+  \caption{Jalons historiques et état vérifié des versions Apache HBase en 2026 \parencite{apache_hbase_tlp,apache_hbase_downloads,apache_hbase_reference}}
+  \label{tab:history_milestones}
+  \begin{tabularx}{\textwidth}{@{}llX@{}}
+    \toprule
+    \textbf{Jalon / Version} & \textbf{Date clé} & \textbf{Évolutions techniques majeures} \\
+    \midrule
+    Origines Powerset & 2007 & Premier sous-projet Hadoop inspiré de Google Bigtable \\
+    Statut Apache TLP & 4 mai 2010 & Promotion en projet Apache de premier niveau \\
+    Séries 0.94 -- 0.98 & 2012--2014 & Coprocesseurs, HFile v2/v3, balises cellulaires et TTL avancé \\
+    Branche 1.x & 2015 & Stabilisation API, réplicas de lecture, réplication inter-clusters \\
+    Branche 2.0 -- 2.4 & 2018--2022 & AMv2 / Pv2, \texttt{AsyncFSWAL}, \textit{Accordion}, lecture hors-tas \\
+    \textbf{HBase 2.5.16} & 1\up{er} oct. 2026 & Branche \textbf{stable} recommandée ; support de \texttt{RpcConnectionRegistry} (depuis 2.5.0) \\
+    \textbf{HBase 2.6.7} & 1\up{er} oct. 2026 & Branche 2.6 à jour : validation JDK 17, TLS RPC (2.6.0+), sécurité Web UI \\
+    \textbf{HBase 3.0.0} & 5 août 2026 & Version majeure : \texttt{RpcConnectionRegistry} par défaut, table \texttt{hbase:replication} hors ZooKeeper, archives \texttt{byo-hadoop} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+L'avènement d'\textbf{Apache HBase 3.0.0} marque une étape décisive vers le découplage de ZooKeeper pour les clients et la réplication : les clients découvrent les métadonnées par défaut directement via le protocole RPC des serveurs (`RpcConnectionRegistry`), tandis que les files d'attente de réplication migrent des nœuds ZooKeeper vers la table système dédiée `hbase:replication` \parencite{apache_hbase_reference,apache_hbase_ops}. Pour les déploiements industriels conservant Java 8 ou Java 11, la branche \textbf{2.5.16} demeure la référence stable officielle retenue comme socle de configuration dans la suite de ce rapport \parencite{apache_hbase_downloads,apache_hbase_config}.

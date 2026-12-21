@@ -1,0 +1,50 @@
+\begin{tikzpicture}[
+  cell/.style={rectangle, draw=NavyPrimary!70, minimum height=0.72cm, align=center, font=\scriptsize, inner sep=3pt},
+  hdr/.style={cell, fill=SlateBg, font=\scriptsize\bfseries\color{NavyPrimary}},
+  cf/.style={cell, fill=teal!12, font=\scriptsize\bfseries\color{teal!70!black}}
+]
+  % Banner
+  \node[rectangle, draw=NavyPrimary, thick, fill=blue!6, minimum width=13.8cm, minimum height=0.72cm, font=\footnotesize\bfseries\color{NavyPrimary}] (tbl)
+    {Table HBase : \texttt{iot\_capteurs} (carte triée multidimensionnelle creuse)};
+
+  % Headers
+  \node[hdr, below=0.14cm of tbl.south west, anchor=north west, minimum width=2.9cm, minimum height=1.44cm] (rk)
+    {Row Key\\(\texttt{byte[]}, trié)};
+  \node[cf, right=0pt of rk.north east, anchor=north west, minimum width=5.45cm] (cf1)
+    {Column Family \texttt{m} (mesures)};
+  \node[cf, right=0pt of cf1.north east, anchor=north west, minimum width=5.45cm] (cf2)
+    {Column Family \texttt{meta} (attributs / alertes)};
+
+  \node[hdr, below=0pt of cf1.south west, anchor=north west, minimum width=2.725cm] (q1) {\texttt{m:temp}};
+  \node[hdr, right=0pt of q1, minimum width=2.725cm] (q2) {\texttt{m:hum}};
+  \node[hdr, below=0pt of cf2.south west, anchor=north west, minimum width=2.725cm] (q3) {\texttt{meta:zone}};
+  \node[hdr, right=0pt of q3, minimum width=2.725cm] (q4) {\texttt{meta:alerte}};
+
+  % Row 1
+  \node[cell, below=0pt of rk.south west, anchor=north west, minimum width=2.9cm, minimum height=1.28cm, fill=SlateBg] (r1k)
+    {\texttt{01\_S104\_20261214}};
+  \node[cell, right=0pt of r1k, minimum width=2.725cm, minimum height=1.28cm] (r1c1)
+    {$t_2$: \texttt{24.6}\\$t_1$: \texttt{24.1}};
+  \node[cell, right=0pt of r1c1, minimum width=2.725cm, minimum height=1.28cm] (r1c2)
+    {$t_2$: \texttt{58.2}\\$t_1$: \texttt{57.9}};
+  \node[cell, right=0pt of r1c2, minimum width=2.725cm, minimum height=1.28cm] (r1c3)
+    {$t_1$: \texttt{Salle\_A}};
+  \node[cell, right=0pt of r1c3, minimum width=2.725cm, minimum height=1.28cm, fill=gray!5, text=gray] (r1c4)
+    {\textit{(non stocké -- 0\,o)}};
+
+  % Row 2
+  \node[cell, below=0pt of r1k.south west, anchor=north west, minimum width=2.9cm, minimum height=1.05cm, fill=SlateBg] (r2k)
+    {\texttt{02\_S209\_20261214}};
+  \node[cell, right=0pt of r2k, minimum width=2.725cm, minimum height=1.05cm] (r2c1)
+    {$t_3$: \texttt{31.8}};
+  \node[cell, right=0pt of r2c1, minimum width=2.725cm, minimum height=1.05cm, fill=gray!5, text=gray] (r2c2)
+    {\textit{(non stocké -- 0\,o)}};
+  \node[cell, right=0pt of r2c2, minimum width=2.725cm, minimum height=1.05cm] (r2c3)
+    {$t_1$: \texttt{Entrepot\_B}};
+  \node[cell, right=0pt of r2c3, minimum width=2.725cm, minimum height=1.05cm, fill=orange!10] (r2c4)
+    {$t_3$: \texttt{SEUIL\_HAUT}};
+
+  % Annotation
+  \node[below=0.3cm of r2c1.south east, font=\scriptsize\itshape, align=center]
+    {Coordonnée physique d'une cellule : \texttt{(RowKey, CF:Qualifier, Timestamp) $\rightarrow$ Valeur (byte[])} (versions triées $t_{\text{récent}} \rightarrow t_{\text{ancien}}$)};
+\end{tikzpicture}

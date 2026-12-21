@@ -1,0 +1,185 @@
+\documentclass[10pt,a4paper,oneside]{report}
+
+\usepackage{fontspec}
+\usepackage[french]{babel}
+\usepackage{csquotes}
+\usepackage[a4paper,top=1.45cm,bottom=1.45cm,left=1.65cm,right=1.65cm,headheight=14pt]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.0}
+\setlength{\emergencystretch}{4em}
+\setlength{\parskip}{0.1em}
+
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{ragged2e}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\renewcommand{\arraystretch}{1.14}
+
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+
+% Compatibilite Tectonic (noyau XeTeX 2022) + BibLaTeX 3.23 / APA 9.21
+\providecommand{\IfDocumentMetadataT}[1]{}
+\providecommand{\IfDocumentMetadataF}[1]{#1}
+\usepackage[backend=biber,style=apa,sorting=nyt]{biblatex}
+\addbibresource{references.bib}
+
+\usepackage[colorlinks=true,linkcolor=NavyPrimary,citecolor=NavyPrimary,urlcolor=BlueLink,bookmarksnumbered=true,plainpages=false]{hyperref}
+
+% Palette academique sobre
+\definecolor{NavyPrimary}{HTML}{1B365D}
+\definecolor{BlueLink}{HTML}{2B6CB0}
+\definecolor{SlateBg}{HTML}{F7FAFC}
+\definecolor{BorderGray}{HTML}{CBD5E0}
+\definecolor{CodeKeyword}{HTML}{1A365D}
+\definecolor{CodeString}{HTML}{276749}
+\definecolor{CodeComment}{HTML}{718096}
+
+% En-tetes et pieds de page
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\chaptermark}[1]{\markboth{Chapitre \thechapter\ -- #1}{}}
+\fancyhead[L]{\scriptsize\textcolor{gray}{P19 -- Apache HBase (Big Data)}}
+\fancyhead[R]{\scriptsize\textcolor{gray}{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Mise en forme des chapitres et sections
+\titleformat{\chapter}[hang]
+  {\normalfont\Large\bfseries\color{NavyPrimary}}
+  {\thechapter.}{10pt}{\Large}
+\titlespacing*{\chapter}{0pt}{-28pt}{4pt}
+\titlespacing*{\section}{0pt}{5pt}{1.5pt}
+\titlespacing*{\subsection}{0pt}{4pt}{1pt}
+\setlist{nosep,leftmargin=*}
+\setcounter{tocdepth}{2}
+
+% Blocs de code
+\lstset{
+  backgroundcolor=\color{SlateBg},
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  breakatwhitespace=true,
+  frame=single,
+  rulecolor=\color{BorderGray},
+  keywordstyle=\color{CodeKeyword}\bfseries,
+  stringstyle=\color{CodeString},
+  commentstyle=\color{CodeComment}\itshape,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  numbersep=7pt,
+  tabsize=2,
+  showstringspaces=false,
+  keepspaces=true,
+  xleftmargin=10pt,
+  framexleftmargin=8pt
+}
+
+\lstdefinelanguage{HBaseShell}{
+  morekeywords={create,list,describe,put,get,scan,delete,deleteall,alter,disable,enable,drop,status,whoami,count,truncate,exists,add_peer,enable_table_replication,transit_peer_sync_replication_state,major_compact,flush,snapshot,grant,add_labels,balancer},
+  sensitive=true,
+  morecomment=[l]{\#},
+  morestring=[b]',
+  morestring=[b]"
+}
+
+\begin{document}
+
+% Page de garde
+\begin{titlepage}
+\hypersetup{pageanchor=false}
+\centering
+\vspace*{0.6cm}
+{\large\scshape Université de la Manouba\par}
+\vspace{0.25cm}
+{\Large\bfseries\color{NavyPrimary} École Supérieure d'Économie Numérique (ESEN)\par}
+\vspace{0.35cm}
+\rule{0.72\textwidth}{0.6pt}
+
+\vspace{1.8cm}
+{\large Licence en Informatique de Gestion -- Parcours Business Intelligence (L3)\par}
+\vspace{0.45cm}
+{\large Unité d'enseignement : \textbf{Big Data}\par}
+
+\vspace{2.2cm}
+\noindent\colorbox{SlateBg}{%
+  \parbox{0.92\textwidth}{%
+    \centering
+    \vspace{1.0cm}
+    {\small\scshape\color{BlueLink} Rapport de recherche académique -- Sujet P19\par}
+    \vspace{0.45cm}
+    {\Huge\bfseries\color{NavyPrimary} Apache HBase\par}
+    \vspace{0.4cm}
+    {\large Architecture distribuée, modèle de données, stockage interne,\\
+    écosystème Hadoop et applications analytiques à grande échelle\par}
+    \vspace{1.0cm}
+  }%
+}
+
+\vspace{2.6cm}
+\begin{tabular}{@{}rl@{}}
+\textbf{Étudiant :} & Med Aziz Tabakh \\[0.45cm]
+\textbf{Année universitaire :} & 2026--2027 \\
+\end{tabular}
+
+\vfill
+{\small\color{gray} Synthèse académique rédigée en LaTeX avec citations APA (BibLaTeX / Biber) à partir de sources primaires et scientifiques vérifiées.\par}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+% Pages preliminaires
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables
+\clearpage
+
+% Corps du rapport (Chapitres 1 a 16)
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\include{chapters/introduction}
+\include{chapters/overview}
+\include{chapters/history}
+\include{chapters/architecture}
+\include{chapters/data_model}
+\include{chapters/storage}
+\include{chapters/installation}
+\include{chapters/operations}
+\include{chapters/ecosystem}
+\include{chapters/performance}
+\include{chapters/security}
+\include{chapters/applications}
+\include{chapters/comparison}
+\include{chapters/case_study}
+\include{chapters/analysis}
+\include{chapters/conclusion}
+
+% 17. Bibliographie
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{Bibliographie}
+\printbibliography[title={Bibliographie}]
+
+% 18. Annexes techniques
+\appendix
+\include{appendices/technical_appendices}
+
+\end{document}
